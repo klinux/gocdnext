@@ -17,10 +17,13 @@ spec:
     matchLabels: {{- include "gocdnext.agent.selectorLabels" . | nindent 6 }}
   policyTypes:
     - Ingress
+  {{- /* A rule with an empty `from` matches every source, so no peers = no rule. */}}
+  {{- with .Values.agent.metrics.networkPolicy.from }}
   ingress:
     - from:
-        {{- toYaml .Values.agent.metrics.networkPolicy.from | nindent 8 }}
+        {{- toYaml . | nindent 8 }}
       ports:
         - protocol: TCP
           port: metrics
+  {{- end }}
 {{- end }}
