@@ -49,7 +49,9 @@ ARG CODECOV_VERSION=10.3.0
 # codecov-cli installs BOTH `codecov` and `codecovcli` console
 # scripts, so the entrypoint that calls `codecov` keeps working
 # without a manual symlink.
-RUN pip install --no-cache-dir "codecov-cli==${CODECOV_VERSION}" \
+# sentry-sdk is capped: this CLI only asks for >=2.20, but 3.x dropped the
+# `enable_tracing` option it passes at startup, so every upload crashes.
+RUN pip install --no-cache-dir "codecov-cli==${CODECOV_VERSION}" "sentry-sdk<3" \
     && codecov --version
 
 COPY entrypoint.sh /usr/local/bin/gocdnext-codecov
