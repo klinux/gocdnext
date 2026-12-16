@@ -8,6 +8,8 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+## v0.133.0 — 2026-12-16
+
 ### Added
 
 - **Helm: optional egress allow-list for job pods (`agent.jobNetworkPolicy`).**
@@ -37,7 +39,6 @@ convention that minor bumps may carry breaking changes until 1.0).
   documented.** It rendered a rule that allowed every source, leaving the agent's
   unauthenticated `/metrics` open to the whole cluster. If you enabled the policy
   without listing peers, your scraper loses access on upgrade: add it to `from`.
-
 - **Pull requests running their own config can no longer use `cluster:` or native
   deploys.** With "Pull request config" turned on, a same-repo PR could add a job
   with `cluster:` and receive that cluster's kubeconfig, or a `deploy:` job that
