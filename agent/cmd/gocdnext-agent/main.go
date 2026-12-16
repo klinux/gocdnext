@@ -310,6 +310,7 @@ func buildEngine(logger *slog.Logger) (engine.Engine, error) {
 	case "kubernetes":
 		cfg := engine.KubernetesConfig{
 			Namespace:           os.Getenv("GOCDNEXT_K8S_NAMESPACE"),
+			Instance:            os.Getenv("GOCDNEXT_K8S_INSTANCE"),
 			KubeconfigPath:      os.Getenv("GOCDNEXT_KUBECONFIG"),
 			WorkspacePVCName:    os.Getenv("GOCDNEXT_K8S_WORKSPACE_PVC"),
 			WorkspaceMountPath:  os.Getenv("GOCDNEXT_K8S_WORKSPACE_PATH"),
@@ -318,6 +319,9 @@ func buildEngine(logger *slog.Logger) (engine.Engine, error) {
 			HousekeeperImage:    os.Getenv("GOCDNEXT_K8S_HOUSEKEEPER_IMAGE"),
 			HousekeeperCPULimit: os.Getenv("GOCDNEXT_K8S_HOUSEKEEPER_CPU_LIMIT"),
 			HousekeeperMemLimit: os.Getenv("GOCDNEXT_K8S_HOUSEKEEPER_MEM_LIMIT"),
+		}
+		if !engine.ValidInstance(cfg.Instance) {
+			return nil, fmt.Errorf("GOCDNEXT_K8S_INSTANCE=%q is not a valid Kubernetes label value", cfg.Instance)
 		}
 		// Job-pod scheduling baseline. Names use the JOB_ prefix
 		// to avoid confusion with the agent's own pod nodeSelector

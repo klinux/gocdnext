@@ -10,6 +10,12 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ### Added
 
+- **Helm: optional egress allow-list for job pods (`agent.jobNetworkPolicy`).**
+  Off by default. When enabled, job pods and `services:` pods can only reach
+  cluster DNS, service pods and the destinations you list, so a script can't post
+  a secret to an arbitrary host. Jobs and services have separate lists. Needs a
+  CNI that enforces NetworkPolicy, and rules for everything your jobs use,
+  including the git host.
 - **Egress proxy with a domain allow-list (`gocdnext-agent egress-proxy`).** A
   forward proxy for HTTP and HTTPS that only connects to listed hosts, with an
   `observe` mode that logs what would be refused. It never reaches loopback or

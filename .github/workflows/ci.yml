@@ -173,4 +173,26 @@ jobs:
           # and the server applies its own default.
           expect "null omits"   ''        "$(render --set approvals.defaultTimeout=null | value_of $var)"
 
+          # Job egress policies.
+          count() { grep -c -- "$1" || true; }
+          np="--set agent.jobNetworkPolicy.enabled=true"
+          tpl=templates/agent-job-networkpolicy.yaml
+          expect "egress off by default" 0 "$(render | count 'jobs-egress$')"
+          expect "agent disabled"  0 "$(render $np --set agent.enabled=false | count '-egress$')"
+          expect "jobs + services" 2 "$(render $np -s $tpl | count '^kind: NetworkPolicy$')"
+          expect "dns in both"     2 "$(render $np -s $tpl | count 'k8s-app: kube-dns')"
+          # An empty `to` would mean "any destination on port 53".
+          expect "no dns peers"    0 "$(render $np --set-json 'agent.jobNetworkPolicy.dnsPeers=[]' -s $tpl | count 'port: 53')"
+          # Both podSelectors and both service peers.
+          expect "scoped to release" 4 "$(helm template rel-a charts/gocdnext --set database.url=postgres://x $np -s $tpl | grep -A1 'name: gocdnext-\(job\|service\)$' | count 'instance: rel-a$')"
+          expect "agent stamps it" 'rel-a' "$(helm template rel-a charts/gocdnext --set database.url=postgres://x | value_of GOCDNEXT_K8S_INSTANCE | tr -d '"')"
+          # A job rule must not leak into the services policy.
+          rule='agent.jobNetworkPolicy.egress=[{"to":[{"ipBlock":{"cidr":"192.0.2.0/24"}}]}]'
+          expect "job rule not shared" 1 "$(render $np --set-json "$rule" -s $tpl | count '192.0.2.0/24')"
+          if render $np --set agent.engine=shell >/dev/null 2>&1; then
+            echo "FAIL shell engine: render should be refused"; fail=1
+          else
+            echo "ok   shell engine: refused"
+          fi
+
           exit $fail
