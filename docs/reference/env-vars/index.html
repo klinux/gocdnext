@@ -616,6 +616,11 @@ the chart’s <code dir="auto">agent:</code> values block.</p>
 <td>(engine=kubernetes) Namespace where job Pods spawn</td>
 </tr>
 <tr>
+<td><code dir="auto">GOCDNEXT_K8S_INSTANCE</code></td>
+<td>empty</td>
+<td>(engine=kubernetes) Value of the <code dir="auto">app.kubernetes.io/instance</code> label on job and service Pods. The chart sets it to the release name, and its job egress policies select on it.</td>
+</tr>
+<tr>
 <td><code dir="auto">GOCDNEXT_K8S_KUBECONFIG</code></td>
 <td>empty</td>
 <td>Path to kubeconfig; empty = in-cluster service account</td>
