@@ -187,6 +187,12 @@ out, and only job pods should be able to reach it.
   `name_mismatch`). Entries given as an IP skip this check. The encrypted `Host`
   header can't be checked, so a shared server that ignores a mismatch between it
   and the TLS name can still be asked for another of its sites.
+- Encrypted ClientHello (ECH) is refused (`encrypted_name`), because it can hide a
+  different server name that a shared provider would follow. **This affects
+  browsers**: Chrome and Chromium send the extension on every connection, real or
+  not, so browser jobs fail in `enforce` even for listed hosts. For Chromium, set
+  the managed policy `{"EncryptedClientHelloEnabled": false}` in
+  `/etc/chromium/policies/managed/`. The `--disable-features` flag is not enough.
 - Up to 4,096 client connections are accepted, 512 per client IP. Those over the
   limit are closed at once (`overloaded`).
 - Loopback, link-local and cloud metadata addresses are refused in both modes,

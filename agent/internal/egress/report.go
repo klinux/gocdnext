@@ -24,8 +24,9 @@ const (
 	decisionBadRequest decision = "bad_request"
 	decisionOverloaded decision = "overloaded"
 	// CONNECT tunnels are also checked once open, so these follow an "allowed".
-	decisionNameMismatch decision = "name_mismatch" // the TLS server name is another, unlisted host
-	decisionNotTLS       decision = "not_tls"
+	decisionNameMismatch  decision = "name_mismatch" // the TLS server name is another, unlisted host
+	decisionNotTLS        decision = "not_tls"
+	decisionEncryptedName decision = "encrypted_name" // ECH: the real server name may be hidden
 )
 
 const (

@@ -2,7 +2,10 @@ package egress
 
 import (
 	"bufio"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +49,7 @@ func TestProxy_ChecksTLSServerName(t *testing.T) {
 		connect  string
 		sni      string
 		slow     bool
+		hidden   string // real name, sent encrypted (ECH) behind sni
 		wantPass bool
 		decision decision // recorded after "allowed"; empty = none
 	}{
@@ -56,15 +60,21 @@ func TestProxy_ChecksTLSServerName(t *testing.T) {
 		{name: "unlisted name", mode: ModeEnforce, connect: "a.example.com", sni: "evil.example.net", decision: decisionNameMismatch},
 		{name: "no name", mode: ModeEnforce, connect: "a.example.com", sni: "", decision: decisionNameMismatch},
 		{name: "unlisted name, observing", mode: ModeObserve, connect: "a.example.com", sni: "evil.example.net", wantPass: true, decision: decisionNameMismatch},
+		{name: "hidden name behind a listed one", mode: ModeEnforce, connect: "a.example.com", sni: "b.example.com", hidden: "evil.example.net", decision: decisionEncryptedName},
+		{name: "hidden name behind a listed one, observing", mode: ModeObserve, connect: "a.example.com", sni: "b.example.com", hidden: "evil.example.net", wantPass: true, decision: decisionEncryptedName},
+		{name: "hidden name, destination listed by IP", mode: ModeEnforce, connect: "127.0.0.1", sni: "b.example.com", hidden: "evil.example.net", wantPass: true},
 		{name: "destination listed by IP", mode: ModeEnforce, connect: "127.0.0.1", sni: "anything.example.net", wantPass: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reached := make(chan string, 1)
-			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			echKey, echConfigs := newECHKey(t, tt.sni)
+			upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reached <- r.TLS.ServerName
 				_, _ = io.WriteString(w, "hello")
 			}))
+			upstream.TLS = &tls.Config{EncryptedClientHelloKeys: []tls.EncryptedClientHelloKey{echKey}} //nolint:gosec // test server
+			upstream.StartTLS()
 			defer upstream.Close()
 			port := portOf(t, upstream.Listener.Addr().String())
 			p, logs := newTestProxy(t, tt.mode, "a.example.com:"+port, "b.example.com:"+port, "127.0.0.1:"+port)
@@ -76,7 +86,14 @@ func TestProxy_ChecksTLSServerName(t *testing.T) {
 			if tt.slow {
 				conn = trickle{raw}
 			}
-			tlsConn := tls.Client(conn, &tls.Config{ServerName: tt.sni, InsecureSkipVerify: true}) //nolint:gosec // test client
+			cfg := &tls.Config{ServerName: tt.sni, InsecureSkipVerify: true} //nolint:gosec // test client
+			wantName := strings.ToLower(tt.sni)
+			if tt.hidden != "" {
+				cfg.ServerName, cfg.EncryptedClientHelloConfigList = tt.hidden, echConfigs
+				cfg.MinVersion = tls.VersionTLS13
+				wantName = tt.hidden
+			}
+			tlsConn := tls.Client(conn, cfg)
 			err := tlsConn.Handshake()
 			if err == nil {
 				_, err = io.WriteString(tlsConn, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
@@ -88,6 +105,9 @@ func TestProxy_ChecksTLSServerName(t *testing.T) {
 				if resp, err := http.ReadResponse(bufio.NewReader(tlsConn), nil); err != nil || resp.StatusCode != http.StatusOK {
 					t.Fatalf("response: %v %v", resp, err)
 				}
+				if got := <-reached; !strings.EqualFold(got, wantName) {
+					t.Fatalf("the destination was asked for %q, want %q", got, wantName)
+				}
 			} else {
 				if err == nil || !strings.Contains(err.Error(), "unrecognized name") {
 					t.Fatalf("err = %v, want an unrecognized name alert", err)
@@ -98,7 +118,7 @@ func TestProxy_ChecksTLSServerName(t *testing.T) {
 				default:
 				}
 			}
-			for _, d := range []decision{decisionNameMismatch, decisionNotTLS} {
+			for _, d := range []decision{decisionNameMismatch, decisionNotTLS, decisionEncryptedName} {
 				want := 0.0
 				if d == tt.decision {
 					want = 1
@@ -112,6 +132,34 @@ func TestProxy_ChecksTLSServerName(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newECHKey builds a server key and the matching client config list, as a shared
+// provider would publish in DNS (ECHConfigList, RFC 9849 section 4).
+func newECHKey(t *testing.T, publicName string) (tls.EncryptedClientHelloKey, []byte) {
+	t.Helper()
+	if publicName == "" {
+		publicName = "unused.example.com"
+	}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("ech key: %v", err)
+	}
+	be := binary.BigEndian
+	pub := key.PublicKey().Bytes()
+	body := []byte{1}                    // config_id
+	body = be.AppendUint16(body, 0x0020) // DHKEM(X25519, HKDF-SHA256)
+	body = be.AppendUint16(body, uint16(len(pub)))
+	body = append(body, pub...)
+	body = append(body, 0, 4, 0, 1, 0, 1)         // one suite: HKDF-SHA256, AES-128-GCM
+	body = append(body, 0, byte(len(publicName))) // maximum_name_length, public_name
+	body = append(body, publicName...)
+	body = append(body, 0, 0) // no extensions
+	config := be.AppendUint16(nil, extEncryptedClientHello)
+	config = be.AppendUint16(config, uint16(len(body)))
+	config = append(config, body...)
+	list := append(be.AppendUint16(nil, uint16(len(config))), config...)
+	return tls.EncryptedClientHelloKey{Config: config, PrivateKey: key.Bytes()}, list
 }
 
 func openTunnel(t *testing.T, front *httptest.Server, dest string) net.Conn {

@@ -190,11 +190,17 @@ func (p *Proxy) checkServerName(r *http.Request, t target, client net.Conn, src 
 		e.decision = decisionNotTLS
 	default:
 		name, err := parseTarget(hello.serverName, t.port)
-		if err == nil && (name == t || p.policy.allows(name)) {
+		listed := err == nil && (name == t || p.policy.allows(name))
+		if listed && !hello.hasECH {
 			return io.MultiReader(bytes.NewReader(hello.consumed), src), true
 		}
-		e.decision = decisionNameMismatch
-		if err == nil {
+		// Browsers also send this extension with random content (GREASE), made to
+		// be indistinguishable from the real one, so both are refused.
+		e.decision = decisionEncryptedName
+		if !listed {
+			e.decision = decisionNameMismatch
+		}
+		if err == nil && name.host != t.host {
 			e.sni = name.host
 		}
 	}
