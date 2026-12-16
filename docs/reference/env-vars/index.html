@@ -621,6 +621,16 @@ the chart’s <code dir="auto">agent:</code> values block.</p>
 <td>(engine=kubernetes) Value of the <code dir="auto">app.kubernetes.io/instance</code> label on job and service Pods. The chart sets it to the release name, and its job egress policies select on it.</td>
 </tr>
 <tr>
+<td><code dir="auto">GOCDNEXT_K8S_EGRESS_PROXY</code></td>
+<td>empty</td>
+<td>(engine=kubernetes) <code dir="auto">http://host:port</code> of the proxy handed to job pods. No credentials: every job can read it. The chart sets it when <code dir="auto">agent.egressProxy.enabled</code>.</td>
+</tr>
+<tr>
+<td><code dir="auto">GOCDNEXT_K8S_EGRESS_NO_PROXY</code></td>
+<td>empty</td>
+<td>(engine=kubernetes) Comma-separated hosts job pods reach directly, in <code dir="auto">NO_PROXY</code> syntax. CIDRs are not passed on to JVM tools, which can’t express them.</td>
+</tr>
+<tr>
 <td><code dir="auto">GOCDNEXT_K8S_KUBECONFIG</code></td>
 <td>empty</td>
 <td>Path to kubeconfig; empty = in-cluster service account</td>
