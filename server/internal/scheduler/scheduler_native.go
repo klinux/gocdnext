@@ -83,6 +83,14 @@ func (s *Scheduler) beginDeployGuard(ctx context.Context, run store.RunForDispat
 // guarantee matches the plugin path.
 func (s *Scheduler) tryNativeDeploy(ctx context.Context, run store.RunForDispatch, job store.DispatchableJob, jobDef domain.Job, hold *runHold) bool {
 	env := jobDef.Deploy.Environment
+	declared := jobDef.Deploy.Target
+
+	// A declared target is native by construction: refuse before the reconcile,
+	// which would otherwise rewrite the project's registered target from the PR.
+	if declared != nil && run.IsPRHead() {
+		s.failJobWithError(ctx, job, errPRHeadNativeDeploy.Error())
+		return true
+	}
 
 	guard, outcome := s.beginDeployGuard(ctx, run, job, env, hold)
 	if outcome != guardProceed {
@@ -96,8 +104,6 @@ func (s *Scheduler) tryNativeDeploy(ctx context.Context, run store.RunForDispatc
 			}
 		}
 	}
-
-	declared := jobDef.Deploy.Target
 
 	if declared != nil {
 		// A DECLARED target makes this job native by construction, so HasTarget's
@@ -127,6 +133,11 @@ func (s *Scheduler) tryNativeDeploy(ctx context.Context, run store.RunForDispatc
 		if !isNative {
 			release()
 			return false // tracking layer — plugin/agent path, any version string is valid
+		}
+		if run.IsPRHead() {
+			release()
+			s.failJobWithError(ctx, job, errPRHeadNativeDeploy.Error())
+			return true
 		}
 	}
 

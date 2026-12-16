@@ -8,6 +8,16 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+### Security
+
+- **Pull requests running their own config can no longer use `cluster:` or native
+  deploys.** With "Pull request config" turned on, a same-repo PR could add a job
+  with `cluster:` and receive that cluster's kubeconfig, or a `deploy:` job that
+  made the server sync the PR's revision into a registered environment. Both now
+  fail the job before any credential is resolved. PR runs on the base branch's
+  config, and every other trigger, behave as before. Projects that deploy previews
+  from a PR's own config through either path must move that job to a branch push.
+
 ## v0.132.1 — 2026-11-19
 
 ### Fixed

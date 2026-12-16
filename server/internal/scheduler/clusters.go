@@ -4,9 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/gocdnext/gocdnext/server/internal/store"
+)
+
+// A PR-head run's jobs are authored by whoever opened the PR, so the server must
+// not lend them credentials or act for them. Unlike secrets (expose_on_pr) there
+// is no per-cluster opt-in, hence an unconditional refusal.
+var (
+	errPRHeadCluster = errors.New(
+		"not available to runs that use the pull request's own .gocdnext/ config — " +
+			"run it from a branch push, or turn off \"Pull request config\" for the project")
+	errPRHeadNativeDeploy = errors.New(
+		"native deploy: not available to runs that use the pull request's own .gocdnext/ config — " +
+			"run it from a branch push, or turn off \"Pull request config\" for the project")
 )
 
 // clusterDispatchError builds the caller-facing job error for a failed `cluster:`
@@ -42,6 +55,11 @@ func (s *Scheduler) resolveClusterKubeconfig(ctx context.Context, run store.RunF
 	name := clusterNameForJob(run.Definition, job.Name)
 	if name == "" {
 		return "", nil, nil
+	}
+	// Before the lookup, so a refused run never decrypts the credential and
+	// can't use the error to probe which cluster names exist.
+	if run.IsPRHead() {
+		return "", nil, errPRHeadCluster
 	}
 	// in_cluster yields ("", true, nil, nil) — authorization still
 	// enforced, nothing injected, nothing to mask.
