@@ -400,9 +400,26 @@ job that unsets them is stopped by the policy.
 | git, curl, npm, pip, Go | Work as they are |
 | Maven, Gradle, other JVM tools | Configured through `JAVA_TOOL_OPTIONS`. The JVM prints a `Picked up JAVA_TOOL_OPTIONS` line on stderr. A value baked into the image is replaced; one set in the job is kept after ours |
 | `docker pull` in `docker: true` jobs | Works: the daemon gets the proxy |
-| `RUN` steps in `docker build`, and `docker run` | **Don't inherit it.** Pass `--build-arg HTTP_PROXY --build-arg HTTPS_PROXY`, or `-e` for `docker run`. The image-building plugins (`docker`, `buildx` and similar) are not adapted yet, so test them in step 3 |
+| Image builds with the `docker`, `buildx` and `kaniko` plugins | Work: base images and `RUN` steps get the proxy. For Maven or Gradle inside a Dockerfile, see below |
+| `docker build` and `docker run` in a script | `docker build` pulls base images, but **`RUN` steps and containers don't inherit the proxy**. Pass `--build-arg HTTP_PROXY --build-arg HTTPS_PROXY`, or `-e` for `docker run` |
 | Chrome | Always sends Encrypted Client Hello, which the proxy refuses in `enforce`. Turn it off with the [`EncryptedClientHelloEnabled`](https://chromeenterprise.google/policies/#EncryptedClientHelloEnabled) policy |
 | Anything that isn't HTTP(S), such as git over SSH or a database | Can't use the proxy; needs an `egress` rule |
+
+**JVM tools in a Dockerfile.** Declare the argument in the stage that runs them, and
+the plugins fill it in:
+
+```dockerfile
+FROM maven:3.9-eclipse-temurin-21 AS build
+ARG JAVA_TOOL_OPTIONS
+RUN mvn -B package
+```
+
+Keep it out of the final stage: unlike the proxy arguments, a declared argument is
+recorded in the image history, and a new value invalidates the layers after it.
+
+With `kaniko` and `cache: true`, the proxy settings are part of the cache key. A job
+with `services:` gets new service IPs in `NO_PROXY` on each run, so its `RUN` layers
+are rebuilt every time.
 
 #### Operating it
 

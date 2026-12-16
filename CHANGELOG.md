@@ -24,8 +24,12 @@ convention that minor bumps may carry breaking changes until 1.0).
   that proxy next to the agents and points job pods at it, including JVM tools and
   the Docker daemon of `docker: true` jobs. With `agent.jobNetworkPolicy` it
   becomes the only way out. Follow the rollout steps in "Restricting job egress":
-  enabling both at once breaks running jobs. `RUN` steps of a `docker build` don't
-  inherit the proxy and need `--build-arg`.
+  enabling both at once breaks running jobs.
+- **Plugins `docker`, `buildx` and `kaniko`: image builds work behind a proxy.** When
+  the job has `HTTP_PROXY` or `HTTPS_PROXY`, `RUN` steps now get it, and so does
+  buildx's BuildKit container, which previously ignored it. JVM tools in a
+  Dockerfile need `ARG JAVA_TOOL_OPTIONS` in their stage. Without a proxy nothing
+  changes.
 
 ### Security
 
