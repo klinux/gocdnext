@@ -3,6 +3,7 @@ package scheduler_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gocdnext/gocdnext/server/internal/crypto"
 	"github.com/gocdnext/gocdnext/server/internal/dbtest"
+	"github.com/gocdnext/gocdnext/server/internal/deploy"
 	"github.com/gocdnext/gocdnext/server/internal/deploysvc"
 	"github.com/gocdnext/gocdnext/server/internal/grpcsrv"
 	"github.com/gocdnext/gocdnext/server/internal/scheduler"
@@ -92,6 +94,28 @@ users: [{name: ci, user: {token: ` + token + `}}]
 	}
 }
 
+// acceptingProvider validates any Application, so a declared target that got as
+// far as the reconcile would really be written.
+type acceptingProvider struct{}
+
+func (acceptingProvider) ValidateSingleSource(context.Context, deploy.DeploymentTarget) error {
+	return nil
+}
+
+// registeredApplication returns the environment's registered ArgoCD Application,
+// or "" when it has no target.
+func registeredApplication(t *testing.T, s *store.Store, projectID uuid.UUID, env string) string {
+	t.Helper()
+	target, err := s.ResolveDeployTarget(context.Background(), projectID, env)
+	if errors.Is(err, store.ErrDeployTargetNotFound) {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("resolve deploy target: %v", err)
+	}
+	return target.Application
+}
+
 // A native deploy is driven by the server's own hub credential, so a PR-head run
 // reaching it would sync the PR's revision into a registered environment.
 func TestDispatchRun_PRHeadNativeDeploy(t *testing.T) {
@@ -104,11 +128,16 @@ func TestDispatchRun_PRHeadNativeDeploy(t *testing.T) {
 		wantSyncs          int
 		wantAgentDispatch  bool
 		wantRefusalInError bool
+		wantApplication    string // registered target after dispatch; "" = none
 	}{
-		{name: "registered target refused", detail: prHeadDetail, registered: true, wantStatus: "failed", wantRefusalInError: true},
-		{name: "declared target refused", detail: prHeadDetail, declared: true, wantStatus: "failed", wantRefusalInError: true},
+		{name: "registered target refused", detail: prHeadDetail, registered: true, wantStatus: "failed", wantRefusalInError: true, wantApplication: "checkout"},
+		{name: "declared target refused and not created", detail: prHeadDetail, declared: true, wantStatus: "failed", wantRefusalInError: true},
+		{name: "declared target refused and registered one untouched", detail: prHeadDetail, registered: true, declared: true, wantStatus: "failed", wantRefusalInError: true, wantApplication: "checkout"},
 		{name: "tracking-only deploy still reaches the agent", detail: prHeadDetail, wantStatus: "running", wantAgentDispatch: true},
-		{name: "base-definition pr run still deploys", detail: prBaseDetail, registered: true, wantStatus: "running", wantSyncs: 1},
+		{name: "base-definition pr run still deploys", detail: prBaseDetail, registered: true, wantStatus: "running", wantSyncs: 1, wantApplication: "checkout"},
+		// Control: the same declaration DOES rewrite the target when it is allowed
+		// through, so the "untouched" cases above can't pass vacuously.
+		{name: "base-definition declared target reconciles", detail: prBaseDetail, registered: true, declared: true, wantStatus: "running", wantSyncs: 1, wantApplication: "from-yaml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,7 +146,8 @@ func TestDispatchRun_PRHeadNativeDeploy(t *testing.T) {
 			sessions := grpcsrv.NewSessionStore()
 			syncer := &fakeSyncer{}
 			sched := scheduler.New(s, sessions, quietLogger(), testDSN).
-				WithNativeDeployer(deploysvc.NewNativeDeployer(syncer, s, quietLogger()))
+				WithNativeDeployer(deploysvc.NewNativeDeployer(syncer, s, quietLogger()).
+					WithRegistrar(deploysvc.New(acceptingProvider{}, s)))
 			ctx := context.Background()
 
 			runID, jobID := seedDeployRunVersioned(t, pool, "pr-head-native", "")
@@ -125,8 +155,13 @@ func TestDispatchRun_PRHeadNativeDeploy(t *testing.T) {
 				`UPDATE runs SET cause='pull_request', cause_detail=$2 WHERE id=$1`, runID, tt.detail); err != nil {
 				t.Fatalf("mark pr run: %v", err)
 			}
+			projectID := projectIDForSlug(t, pool, "pr-head-native")
 			if tt.registered {
-				registerDeployTarget(t, s, projectIDForSlug(t, pool, "pr-head-native"), "prod", "trigger")
+				registerDeployTarget(t, s, projectID, "prod", "trigger")
+			} else if _, err := s.InsertCluster(ctx, nil, store.ClusterInput{
+				Name: "prod-cluster", AuthType: store.ClusterAuthInCluster,
+			}); err != nil {
+				t.Fatalf("insert cluster: %v", err)
 			}
 			if tt.declared {
 				// Both the snapshot and the live definition, so the test does not
@@ -136,7 +171,7 @@ func TestDispatchRun_PRHeadNativeDeploy(t *testing.T) {
 					`UPDATE pipelines SET definition = jsonb_set(definition, '{Jobs,0,Deploy,Target}', $2::jsonb) WHERE id=(SELECT pipeline_id FROM runs WHERE id=$1)`,
 				} {
 					if _, err := pool.Exec(ctx, q, runID,
-						`{"Cluster":"prod-cluster","Application":"checkout","SyncMode":"trigger"}`); err != nil {
+						`{"Cluster":"prod-cluster","Application":"from-yaml","SyncMode":"trigger"}`); err != nil {
 						t.Fatalf("declare target: %v", err)
 					}
 				}
@@ -164,6 +199,9 @@ func TestDispatchRun_PRHeadNativeDeploy(t *testing.T) {
 			}
 			if got := strings.Contains(jobErr, "pull request"); got != tt.wantRefusalInError {
 				t.Fatalf("error = %q, refusal expected = %v", jobErr, tt.wantRefusalInError)
+			}
+			if got := registeredApplication(t, s, projectID, "prod"); got != tt.wantApplication {
+				t.Fatalf("registered application = %q, want %q", got, tt.wantApplication)
 			}
 		})
 	}
