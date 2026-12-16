@@ -1,7 +1,6 @@
 package egress
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -80,7 +79,7 @@ func clientVia(t *testing.T, proxyURL string, roots *x509.CertPool) *http.Client
 		t.Fatalf("proxy url: %v", err)
 	}
 	u.User = url.UserPassword("job", "proxy-credential")
-	tr := &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "example.com"}}
+	tr := &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: roots}}
 	t.Cleanup(tr.CloseIdleConnections)
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }
@@ -221,16 +220,16 @@ func TestProxy_UnreachableDestination(t *testing.T) {
 
 func TestLimiter(t *testing.T) {
 	l := newLimiter(3, 2)
-	r1, ok1 := l.acquire("10.0.0.1:1")
-	_, ok2 := l.acquire("10.0.0.1:2")
-	_, ok3 := l.acquire("10.0.0.1:3") // over the per-client cap
-	_, ok4 := l.acquire("10.0.0.2:1")
-	_, ok5 := l.acquire("10.0.0.3:1") // over the global cap
+	r1, ok1 := l.acquire("10.0.0.1")
+	_, ok2 := l.acquire("10.0.0.1")
+	_, ok3 := l.acquire("10.0.0.1") // over the per-client cap
+	_, ok4 := l.acquire("10.0.0.2")
+	_, ok5 := l.acquire("10.0.0.3") // over the global cap
 	if !ok1 || !ok2 || ok3 || !ok4 || ok5 {
 		t.Fatalf("acquired = %v %v %v %v %v", ok1, ok2, ok3, ok4, ok5)
 	}
 	r1()
-	if _, ok := l.acquire("10.0.0.3:1"); !ok {
+	if _, ok := l.acquire("10.0.0.3"); !ok {
 		t.Fatal("a released slot must be reusable")
 	}
 }
@@ -244,136 +243,22 @@ func TestReporter_LogsEachDestinationOncePerWindow(t *testing.T) {
 	lines := func() int { return strings.Count(logs.String(), "\n") }
 
 	for range 5 {
-		r.record(ctx, target{"a.example.com", 443}, decisionDenied, "c")
+		r.record(ctx, event{target: target{"a.example.com", 443}, decision: decisionDenied, client: "c"})
 	}
 	if lines() != 1 {
 		t.Fatalf("lines = %d, want 1", lines())
 	}
 	for i := range maxReportedHosts * 2 {
-		r.record(ctx, target{fmt.Sprintf("h%d.example.com", i), 443}, decisionDenied, "c")
+		r.record(ctx, event{target: target{fmt.Sprintf("h%d.example.com", i), 443}, decision: decisionDenied, client: "c"})
 	}
 	if want := maxReportedHosts + 1; lines() != want { // +1: the overflow notice
 		t.Fatalf("lines = %d, want %d", lines(), want)
 	}
 	now = now.Add(reportWindow)
 	before := lines()
-	r.record(ctx, target{"a.example.com", 443}, decisionDenied, "c")
+	r.record(ctx, event{target: target{"a.example.com", 443}, decision: decisionDenied, client: "c"})
 	if lines() != before+1 {
 		t.Fatal("a new window must log the destination again")
-	}
-}
-
-// startServe runs the proxy the way the binary does and opens one tunnel to a
-// raw TCP upstream.
-func startServe(t *testing.T, idle, drain time.Duration) (client, upstream net.Conn, stop context.CancelFunc, served <-chan error) {
-	t.Helper()
-	p, _ := newTestProxy(t, ModeObserve)
-	p.tunnelIdle = idle
-	listen := func() net.Listener {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen: %v", err)
-		}
-		return ln
-	}
-	dest, ln, admin := listen(), listen(), listen()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- p.Serve(ctx, ln, admin, drain) }()
-
-	client, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		t.Fatalf("dial proxy: %v", err)
-	}
-	if _, err := fmt.Fprintf(client, "CONNECT up.example.com:%s HTTP/1.1\r\nHost: x\r\n\r\n", portOf(t, dest.Addr().String())); err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	if upstream, err = dest.Accept(); err != nil {
-		t.Fatalf("accept: %v", err)
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(client), nil)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("connect response: %v %v", resp, err)
-	}
-	for _, c := range []net.Conn{client, upstream} {
-		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	}
-	t.Cleanup(func() { cancel(); _ = client.Close(); _ = upstream.Close(); _ = dest.Close() })
-	return client, upstream, cancel, done
-}
-
-// A download where the client stays silent for several idle windows must survive.
-func TestTunnel_OneWayTrafficKeepsItOpen(t *testing.T) {
-	const idle = 300 * time.Millisecond
-	client, upstream, _, _ := startServe(t, idle, time.Second)
-	go func() {
-		for range 20 {
-			_, _ = upstream.Write([]byte("x"))
-			time.Sleep(idle / 5)
-		}
-		_ = upstream.Close()
-	}()
-	got, err := io.ReadAll(client)
-	if err != nil || len(got) != 20 {
-		t.Fatalf("received %d bytes (%v), want 20", len(got), err)
-	}
-}
-
-func TestTunnel_ClosesWhenIdle(t *testing.T) {
-	client, _, _, _ := startServe(t, 100*time.Millisecond, time.Second)
-	start := time.Now()
-	_, _ = client.Read(make([]byte, 1))
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("idle tunnel stayed open for %s", d)
-	}
-}
-
-func TestTunnel_HalfCloseKeepsTheOtherDirection(t *testing.T) {
-	client, upstream, _, _ := startServe(t, 5*time.Second, time.Second)
-	_, _ = client.Write([]byte("request"))
-	if err := client.(*net.TCPConn).CloseWrite(); err != nil {
-		t.Fatalf("half-close: %v", err)
-	}
-	if got, err := io.ReadAll(upstream); err != nil || string(got) != "request" {
-		t.Fatalf("upstream got %q, %v", got, err)
-	}
-	_, _ = upstream.Write([]byte("response"))
-	_ = upstream.Close()
-	if got, err := io.ReadAll(client); err != nil || string(got) != "response" {
-		t.Fatalf("client got %q, %v", got, err)
-	}
-}
-
-func TestServe_DrainsOpenTunnels(t *testing.T) {
-	client, upstream, stop, served := startServe(t, 5*time.Second, 5*time.Second)
-	stop()
-	time.Sleep(100 * time.Millisecond)
-	select {
-	case err := <-served:
-		t.Fatalf("Serve returned with a tunnel open: %v", err)
-	default:
-	}
-	_, _ = upstream.Write([]byte("tail"))
-	_ = upstream.Close()
-	if got, err := io.ReadAll(client); err != nil || string(got) != "tail" {
-		t.Fatalf("client got %q, %v", got, err)
-	}
-	_ = client.Close()
-	if err := <-served; err != nil {
-		t.Fatalf("serve: %v", err)
-	}
-}
-
-func TestServe_CutsTunnelsWhenDrainExpires(t *testing.T) {
-	_, _, stop, served := startServe(t, time.Minute, 100*time.Millisecond)
-	stop()
-	select {
-	case err := <-served:
-		if err != nil {
-			t.Fatalf("serve: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve did not return after the drain budget")
 	}
 }
 

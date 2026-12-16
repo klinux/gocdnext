@@ -28,7 +28,9 @@ func (p *Proxy) Serve(ctx context.Context, ln, adminLn net.Listener, drain time.
 			failed <- fmt.Errorf("egress: %s listener: %w", name, err)
 		}
 	}
-	go serve("proxy", proxySrv, ln)
+	go serve("proxy", proxySrv, limitedListener{Listener: ln, limit: p.limit, rejected: func(ip string) {
+		p.report.record(ctx, event{decision: decisionOverloaded, client: ip})
+	}})
 	go serve("admin", adminSrv, adminLn)
 
 	var result error

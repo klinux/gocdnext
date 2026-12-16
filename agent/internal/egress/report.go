@@ -23,6 +23,9 @@ const (
 	decisionDialError  decision = "dial_error"
 	decisionBadRequest decision = "bad_request"
 	decisionOverloaded decision = "overloaded"
+	// CONNECT tunnels are also checked once open, so these follow an "allowed".
+	decisionNameMismatch decision = "name_mismatch" // the TLS server name is another, unlisted host
+	decisionNotTLS       decision = "not_tls"
 )
 
 const (
@@ -30,9 +33,14 @@ const (
 	maxReportedHosts = 1000
 )
 
-type reportKey struct {
+// event is one decision. target is zero when there is no valid destination.
+type event struct {
 	target   target
 	decision decision
+	client   string
+	sni      string // set when it differs from target
+	// passed marks a problem that observe mode let through.
+	passed bool
 }
 
 // reporter counts every decision and logs each destination at most once per
@@ -47,7 +55,7 @@ type reporter struct {
 
 	mu          sync.Mutex
 	windowStart time.Time
-	seen        map[reportKey]struct{}
+	seen        map[event]struct{}
 	overflowed  bool
 }
 
@@ -58,13 +66,13 @@ func newReporter(log *slog.Logger) *reporter {
 		registry: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gocdnext_egress_requests_total",
-			Help: "Egress proxy decisions. A request let through that then fails to connect adds a second one (dial_error or blocked_address).",
+			Help: "Egress proxy decisions. A request let through that then fails to connect or is refused once the tunnel opens adds a second one.",
 		}, []string{"decision"}),
 		tunnels: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "gocdnext_egress_tunnels_active",
 			Help: "CONNECT tunnels currently open.",
 		}),
-		seen: make(map[reportKey]struct{}),
+		seen: make(map[event]struct{}),
 	}
 	r.registry.MustRegister(r.requests, r.tunnels,
 		collectors.NewGoCollector(),
@@ -76,27 +84,39 @@ func (r *reporter) metricsHandler() http.Handler {
 	return promhttp.HandlerFor(r.registry, promhttp.HandlerOpts{Registry: r.registry})
 }
 
-// record takes a zero target when the request never yielded a valid one.
-func (r *reporter) record(ctx context.Context, t target, d decision, client string) {
-	r.requests.WithLabelValues(string(d)).Inc()
-	if d == decisionAllowed || t == (target{}) {
+func (r *reporter) record(ctx context.Context, e event) {
+	r.requests.WithLabelValues(string(e.decision)).Inc()
+	if e.decision == decisionAllowed || e.decision == decisionBadRequest {
 		return
 	}
-	first, overflow := r.firstInWindow(reportKey{t, d})
+	// One line per destination, whichever job asked. Overload is the exception:
+	// there the client is the only thing worth reporting.
+	key := e
+	if e.decision != decisionOverloaded {
+		key.client = ""
+	}
+	first, overflow := r.firstInWindow(key)
 	if overflow {
-		r.log.Warn("egress: too many distinct destinations this minute, not logging the rest", "limit", maxReportedHosts)
+		r.log.Warn("egress: too many distinct events this minute, not logging the rest", "limit", maxReportedHosts)
 	}
 	if !first {
 		return
 	}
 	level := slog.LevelWarn
-	if d == decisionWouldDeny {
+	if e.passed {
 		level = slog.LevelInfo
 	}
-	r.log.Log(ctx, level, "egress: "+string(d), "decision", string(d), "host", t.host, "port", t.port, "client", client)
+	attrs := []any{"decision", string(e.decision), "let_through", e.passed, "client", e.client}
+	if e.target != (target{}) {
+		attrs = append(attrs, "host", e.target.host, "port", e.target.port)
+	}
+	if e.sni != "" {
+		attrs = append(attrs, "sni", e.sni)
+	}
+	r.log.Log(ctx, level, "egress: "+string(e.decision), attrs...)
 }
 
-func (r *reporter) firstInWindow(k reportKey) (first, overflow bool) {
+func (r *reporter) firstInWindow(k event) (first, overflow bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if now := r.now(); now.Sub(r.windowStart) >= reportWindow {

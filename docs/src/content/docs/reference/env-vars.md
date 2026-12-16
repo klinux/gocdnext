@@ -182,9 +182,16 @@ out, and only job pods should be able to reach it.
 - Handles HTTP and HTTPS only. Other protocols need NetworkPolicy rules.
 - HTTPS is not decrypted, so the list decides on the host, not the path: allowing
   a host that serves many tenants (a git host, an object store) allows all of them.
+- A tunnel to a listed host must be TLS, and the server name the client asks for
+  must be listed too. Anything else through `CONNECT` is refused (`not_tls`,
+  `name_mismatch`). Entries given as an IP skip this check. The encrypted `Host`
+  header can't be checked, so a shared server that ignores a mismatch between it
+  and the TLS name can still be asked for another of its sites.
+- Up to 4,096 client connections are accepted, 512 per client IP. Those over the
+  limit are closed at once (`overloaded`).
 - Loopback, link-local and cloud metadata addresses are refused in both modes,
   even for a listed name that resolves to one.
-- Each unlisted host is logged at most once a minute. `gocdnext_egress_requests_total{decision}`
+- Each refused or unlisted host is logged at most once a minute. `gocdnext_egress_requests_total{decision}`
   counts every request.
 
 ## Observability
