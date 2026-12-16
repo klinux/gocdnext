@@ -8,6 +8,15 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+### Added
+
+- **Helm: optional egress allow-list for job pods (`agent.jobNetworkPolicy`).**
+  Off by default. When enabled, job pods and `services:` pods can only reach
+  cluster DNS, service pods and the destinations you list, so a script can't post
+  a secret to an arbitrary host. Jobs and services have separate lists. Needs a
+  CNI that enforces NetworkPolicy, and rules for everything your jobs use,
+  including the git host.
+
 ### Security
 
 - **Pull requests running their own config can no longer use `cluster:` or native

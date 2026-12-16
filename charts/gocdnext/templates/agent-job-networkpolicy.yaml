@@ -1,0 +1,62 @@
+{{- with .Values.agent.jobNetworkPolicy }}
+{{- if and $.Values.agent.enabled .enabled }}
+{{- if ne $.Values.agent.engine "kubernetes" }}
+{{- fail "agent.jobNetworkPolicy.enabled requires agent.engine=kubernetes: other engines run jobs inside the agent pod, which these policies do not select" }}
+{{- end }}
+# Egress allow-lists for the pods the agent creates. Anything not listed is
+# denied. Jobs and `services:` pods get SEPARATE policies: a job can always talk
+# to a service pod, so if services shared the jobs' allow-list (or had none) they
+# would be a relay around it. Selectors match the labels the agent stamps in
+# agent/internal/engine (podLabels, podLabelsIsolated, buildServicePod).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gocdnext.agent.fullname" $ }}-jobs-egress
+  labels:
+    {{- include "gocdnext.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gocdnext-job
+      app.kubernetes.io/managed-by: gocdnext-agent
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gocdnext-service
+              app.kubernetes.io/managed-by: gocdnext-agent
+    {{- include "gocdnext.agent.dnsEgress" . | nindent 4 }}
+    {{- with .egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gocdnext.agent.fullname" $ }}-services-egress
+  labels:
+    {{- include "gocdnext.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gocdnext-service
+      app.kubernetes.io/managed-by: gocdnext-agent
+  policyTypes:
+    - Egress
+  egress:
+    # Services of one job may depend on each other (e.g. kafka -> zookeeper).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gocdnext-service
+              app.kubernetes.io/managed-by: gocdnext-agent
+    {{- include "gocdnext.agent.dnsEgress" . | nindent 4 }}
+    {{- with .serviceEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
