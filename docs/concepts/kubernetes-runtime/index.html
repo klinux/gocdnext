@@ -501,6 +501,10 @@ job that unsets them is stopped by the policy.</p>
 <td><code dir="auto">docker build</code> pulls base images, but <strong><code dir="auto">RUN</code> steps and containers don’t inherit the proxy</strong>. Pass <code dir="auto">--build-arg HTTP_PROXY --build-arg HTTPS_PROXY</code>, or <code dir="auto">-e</code> for <code dir="auto">docker run</code></td>
 </tr>
 <tr>
+<td>Tests that reach a container by its Docker bridge address, as Testcontainers sometimes does</td>
+<td>Fail with a 502: that network exists only inside the pod. Add <code dir="auto">172.17.0.0/16</code> and <code dir="auto">"172.17.*"</code> to <code dir="auto">egressProxy.noProxy</code>; the second form is for the JVM, which can’t read CIDRs</td>
+</tr>
+<tr>
 <td>Chrome</td>
 <td>Always sends Encrypted Client Hello, which the proxy refuses in <code dir="auto">enforce</code>. Turn it off with the <a href="https://chromeenterprise.google/policies/#EncryptedClientHelloEnabled"><code dir="auto">EncryptedClientHelloEnabled</code></a> policy</td>
 </tr>
