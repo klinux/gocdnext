@@ -340,7 +340,7 @@ func (k *Kubernetes) buildServicePod(name string, svc ServiceSpec, runID, jobID 
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: k.cfg.Namespace,
-			Labels:    labels,
+			Labels:    k.withInstance(labels),
 		},
 		Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever,

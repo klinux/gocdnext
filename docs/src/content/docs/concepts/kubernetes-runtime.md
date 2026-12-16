@@ -329,6 +329,10 @@ than the load balancer's IP.
 - It doesn't stop a leak through a destination you allow, or through DNS
   queries. Keep credentials short-lived with
   [`id_tokens`](/gocdnext/docs/concepts/id-tokens/) where you can.
+- The policies select pods by a label the agent adds, so the agent must be at
+  least the version that introduced this option. If you pin `agent.image.tag` to
+  an older one, the policies match nothing. Pods already running when you upgrade
+  are not covered either.
 - Policies add up: another NetworkPolicy selecting the same pods can allow more.
 
 ## Failure modes

@@ -7,7 +7,8 @@
 # denied. Jobs and `services:` pods get SEPARATE policies: a job can always talk
 # to a service pod, so if services shared the jobs' allow-list (or had none) they
 # would be a relay around it. Selectors match the labels the agent stamps in
-# agent/internal/engine (podLabels, podLabelsIsolated, buildServicePod).
+# agent/internal/engine (podLabels, podLabelsIsolated, buildServicePod); the
+# instance label keeps releases that share a namespace apart.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -19,6 +20,7 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: gocdnext-job
+      app.kubernetes.io/instance: {{ $.Release.Name }}
       app.kubernetes.io/managed-by: gocdnext-agent
   policyTypes:
     - Egress
@@ -27,6 +29,7 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: gocdnext-service
+              app.kubernetes.io/instance: {{ $.Release.Name }}
               app.kubernetes.io/managed-by: gocdnext-agent
     {{- include "gocdnext.agent.dnsEgress" . | nindent 4 }}
     {{- with .egress }}
@@ -44,6 +47,7 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: gocdnext-service
+      app.kubernetes.io/instance: {{ $.Release.Name }}
       app.kubernetes.io/managed-by: gocdnext-agent
   policyTypes:
     - Egress
@@ -53,6 +57,7 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: gocdnext-service
+              app.kubernetes.io/instance: {{ $.Release.Name }}
               app.kubernetes.io/managed-by: gocdnext-agent
     {{- include "gocdnext.agent.dnsEgress" . | nindent 4 }}
     {{- with .serviceEgress }}

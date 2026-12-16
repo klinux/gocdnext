@@ -118,7 +118,11 @@ const (
 // KubernetesConfig configures the K8s engine. See WorkspaceMode for
 // how the workspace volume is wired in each mode.
 type KubernetesConfig struct {
-	Namespace          string
+	Namespace string
+	// Instance is stamped as app.kubernetes.io/instance on every pod the agent
+	// creates (empty = no label). The chart sets it to the release name so its
+	// NetworkPolicies select only this release's pods.
+	Instance           string
 	KubeconfigPath     string // empty = in-cluster
 	WorkspacePVCName   string // shared mode: PVC the agent + jobs co-mount. Ignored in isolated mode.
 	WorkspaceMountPath string // default "/workspace"
@@ -614,7 +618,7 @@ func (k *Kubernetes) BuildPodSpec(spec ScriptSpec) *corev1.Pod {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      k.nowName(),
 			Namespace: k.cfg.Namespace,
-			Labels:    podLabels(spec),
+			Labels:    k.withInstance(podLabels(spec)),
 		},
 		Spec: corev1.PodSpec{
 			RestartPolicy:    corev1.RestartPolicyNever,
@@ -1056,6 +1060,21 @@ func parseQuantitySilent(s string) (resource.Quantity, bool) {
 // silently dropped — k8s would reject the Pod creation otherwise,
 // and the diagnostic value (which-pool) is preserved by the
 // surviving labels.
+func (k *Kubernetes) withInstance(labels map[string]string) map[string]string {
+	if k.cfg.Instance != "" {
+		labels["app.kubernetes.io/instance"] = k.cfg.Instance
+	}
+	return labels
+}
+
+// ValidInstance reports whether v can be used as KubernetesConfig.Instance.
+// Callers must refuse an invalid one: dropping the label instead would leave the
+// pods outside the policies that select on it.
+func ValidInstance(v string) bool {
+	_, ok := sanitizeLabelValue(v)
+	return v == "" || ok
+}
+
 func podLabels(spec ScriptSpec) map[string]string {
 	labels := map[string]string{
 		"app.kubernetes.io/name":       "gocdnext-job",
