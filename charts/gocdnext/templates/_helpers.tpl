@@ -53,6 +53,24 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: agent
 {{- end -}}
 
+{{/* 50 + 13: the suffix must survive truncation, jobs resolve this name. */}}
+{{- define "gocdnext.egressProxy.fullname" -}}
+{{- printf "%s-egress-proxy" (include "gocdnext.fullname" . | trunc 50 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "gocdnext.egressProxy.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "gocdnext.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: egress-proxy
+{{- end -}}
+
+{{/* Job pods created by this release's agents (podLabels in agent/internal/engine). */}}
+{{- define "gocdnext.agent.jobPodLabels" -}}
+app.kubernetes.io/name: gocdnext-job
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/managed-by: gocdnext-agent
+{{- end -}}
+
 {{- define "gocdnext.web.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "gocdnext.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}

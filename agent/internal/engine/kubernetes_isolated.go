@@ -193,6 +193,7 @@ func (k *Kubernetes) BuildIsolatedJobPodSpec(spec IsolatedJobSpec) (*corev1.Pod,
 		specEnv = withOutputsEnv(specEnv, path.Join(workDir, spec.OutputsRelPath))
 	}
 
+	specEnv = k.withProxyEnv(specEnv, spec.HostAliases)
 	env := make([]corev1.EnvVar, 0, len(specEnv)+2)
 	for key, v := range specEnv {
 		env = append(env, corev1.EnvVar{Name: key, Value: v})
@@ -294,6 +295,7 @@ func (k *Kubernetes) BuildIsolatedJobPodSpec(spec IsolatedJobSpec) (*corev1.Pod,
 			"--workspace=" + mountPath,
 		},
 		WorkingDir:   mountPath,
+		Env:          k.proxyEnvVars(spec.HostAliases), // git clone, artifact downloads
 		VolumeMounts: []corev1.VolumeMount{workspaceMount, assignmentMount},
 	}
 	if k.cfg.ForceImagePullAlways {
@@ -329,6 +331,7 @@ func (k *Kubernetes) BuildIsolatedJobPodSpec(spec IsolatedJobSpec) (*corev1.Pod,
 		ImagePullPolicy: imagePullPolicyFor(k.cfg.HousekeeperImage),
 		Command:         []string{"sh", "-c", "trap 'exit 0' TERM; while :; do sleep 3600 & wait $!; done"},
 		WorkingDir:      workDir,
+		Env:             k.proxyEnvVars(spec.HostAliases), // direct artifact upload
 		VolumeMounts:    []corev1.VolumeMount{workspaceMount},
 		// Requests stay minimal (the container idles between execs),
 		// but limits are EXPLICIT and sized for the real work: the
@@ -380,9 +383,9 @@ func (k *Kubernetes) BuildIsolatedJobPodSpec(spec IsolatedJobSpec) (*corev1.Pod,
 		dindContainer := corev1.Container{
 			Name:  "dind",
 			Image: k.cfg.DinDImage,
-			Env: []corev1.EnvVar{
+			Env: append([]corev1.EnvVar{
 				{Name: "DOCKER_TLS_CERTDIR", Value: ""},
-			},
+			}, k.proxyEnvVars(spec.HostAliases)...),
 			// v0.14.10: third `--host` arg adds the shared Unix
 			// socket. The internal `unix:///var/run/docker.sock` is
 			// preserved so DinD's own tooling (docker CLI inside

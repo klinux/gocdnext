@@ -18,10 +18,7 @@ metadata:
     app.kubernetes.io/component: agent
 spec:
   podSelector:
-    matchLabels:
-      app.kubernetes.io/name: gocdnext-job
-      app.kubernetes.io/instance: {{ $.Release.Name }}
-      app.kubernetes.io/managed-by: gocdnext-agent
+    matchLabels: {{- include "gocdnext.agent.jobPodLabels" $ | nindent 6 }}
   policyTypes:
     - Egress
   egress:
@@ -32,6 +29,14 @@ spec:
               app.kubernetes.io/instance: {{ $.Release.Name }}
               app.kubernetes.io/managed-by: gocdnext-agent
     {{- include "gocdnext.agent.dnsEgress" . | nindent 4 }}
+    {{- if $.Values.agent.egressProxy.enabled }}
+    - to:
+        - podSelector:
+            matchLabels: {{- include "gocdnext.egressProxy.selectorLabels" $ | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 3128
+    {{- end }}
     {{- with .egress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

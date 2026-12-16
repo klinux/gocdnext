@@ -168,8 +168,8 @@ agent:
   # and push images from inside the pod. Image pulls for the pod itself are done
   # by the node and are not affected.
   #
-  # NetworkPolicy matches IPs, not hostnames. To allow by domain, point `egress`
-  # at a filtering forward proxy only, and set HTTPS_PROXY in the jobs.
+  # NetworkPolicy matches IPs, not hostnames. To allow by domain, enable
+  # egressProxy below; jobs are then allowed to reach it without a rule here.
   jobNetworkPolicy:
     enabled: false
     # Peers reachable on port 53. Add your node-local DNS cache here if the
@@ -194,6 +194,43 @@ agent:
     # Same, for `services:` pods. Separate on purpose: a job can relay through a
     # service, so only allow here what a service itself really needs.
     serviceEgress: []
+  # egressProxy runs a forward proxy that only connects to the domains in `allow`,
+  # and points every job pod at it (HTTP_PROXY, HTTPS_PROXY, NO_PROXY and the JVM
+  # equivalents). It filters nothing by itself: until jobNetworkPolicy is enabled
+  # too, a job can ignore the proxy. Follow the rollout steps in the docs
+  # ("Restricting job egress"); enabling everything at once breaks jobs.
+  egressProxy:
+    enabled: false
+    # observe: let unlisted hosts through and log them as would_deny, to build the
+    # list. enforce: refuse them. Render fails for enforce with an empty list.
+    mode: observe
+    # host, host:port, *.example.com or *.example.com:8443. Port defaults to 443.
+    # A wildcard covers the subdomains, not the domain itself.
+    allow: []
+    # Reached directly, in NO_PROXY syntax. Localhost, cloud metadata, the cluster's
+    # API server and the job's own `services:` are always included. With
+    # jobNetworkPolicy enabled, each of these also needs a rule in its `egress`.
+    noProxy: [.svc, .cluster.local]
+    # All job traffic goes through these pods: keep at least two, and prefer nodes
+    # that are not preemptible (nodeSelector).
+    replicas: 2
+    # DoNotSchedule keeps replicas on different nodes. ScheduleAnyway is for
+    # single-node clusters, where the second replica would stay Pending.
+    whenUnsatisfiable: DoNotSchedule
+    # How long open transfers may finish when a proxy pod is replaced.
+    drainSeconds: 300
+    # Peers allowed to scrape /metrics (port 9465), as NetworkPolicy peers. Empty =
+    # nobody.
+    metricsFrom: []
+    podAnnotations: {}
+    nodeSelector: {}
+    tolerations: []
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
   # serviceMonitor: Prometheus Operator scrape config for the agent. Requires
   # metrics.enabled (there is no endpoint/Service to scrape otherwise).
   serviceMonitor:

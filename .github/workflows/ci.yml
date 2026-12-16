@@ -195,4 +195,35 @@ jobs:
             echo "ok   shell engine: refused"
           fi
 
+          # Egress proxy.
+          refused() { # <label> <helm args...>
+            label=$1; shift
+            if render "$@" >/dev/null 2>&1; then
+              echo "FAIL $label: render should be refused"; fail=1
+            else
+              echo "ok   $label: refused"
+            fi
+          }
+          px="--set agent.egressProxy.enabled=true"
+          ptpl=templates/agent-egress-proxy.yaml
+          expect "proxy off by default" 0 "$(render | count 'egress-proxy\|EGRESS_')"
+          expect "proxy without agent" 0 "$(render $px --set agent.enabled=false | count 'egress-proxy')"
+          expect "agent points at the service" '"http://rel-a-gocdnext-egress-proxy.ci.svc:3128"' \
+            "$(helm template rel-a charts/gocdnext -n ci --set database.url=postgres://x $px | value_of GOCDNEXT_K8S_EGRESS_PROXY)"
+          long=a123456789-123456789-123456789-123456789-12345678 # 53, Helm's limit
+          expect "long name keeps its suffix" 4 "$(helm template $long charts/gocdnext --set database.url=postgres://x $px -s $ptpl | count '^  name: .*-egress-proxy$')"
+          expect "no kubernetes token" 1 "$(render $px -s $ptpl | count 'automountServiceAccountToken: false')"
+          expect "two replicas" 1 "$(render $px -s $ptpl | count 'replicas: 2$')"
+          expect "ingress from own jobs only" 1 "$(helm template rel-a charts/gocdnext --set database.url=postgres://x $px -s $ptpl | grep -A1 'name: gocdnext-job$' | count 'instance: rel-a$')"
+          # An empty `from` would open the metrics port to everyone.
+          expect "metrics closed" 0 "$(render $px -s $ptpl | count 'port: 9465$')"
+          expect "metrics peers"  1 "$(render $px --set-json 'agent.egressProxy.metricsFrom=[{"podSelector":{}}]' -s $ptpl | count 'port: 9465$')"
+          expect "jobs may reach the proxy" 1 "$(render $np $px -s $tpl | count 'port: 3128$')"
+          expect "only when it exists" 0 "$(render $np -s $tpl | count 'port: 3128$')"
+          expect "allow list" '"a.example.com,*.example.org:8443"' \
+            "$(render $px --set agent.egressProxy.mode=enforce --set-json 'agent.egressProxy.allow=["a.example.com","*.example.org:8443"]' | value_of GOCDNEXT_EGRESS_ALLOW)"
+          refused "enforce with an empty list" $px --set agent.egressProxy.mode=enforce
+          refused "unknown mode" $px --set agent.egressProxy.mode=audit
+          refused "proxy with the shell engine" $px --set agent.engine=shell
+
           exit $fail

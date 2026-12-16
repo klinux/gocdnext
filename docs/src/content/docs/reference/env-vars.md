@@ -157,6 +157,8 @@ the chart's `agent:` values block.
 | `GOCDNEXT_DOCKER_EXTRA_ARGS` | empty | Extra args appended to every `docker run` (`--init`, etc.) |
 | `GOCDNEXT_K8S_NAMESPACE` | empty | (engine=kubernetes) Namespace where job Pods spawn |
 | `GOCDNEXT_K8S_INSTANCE` | empty | (engine=kubernetes) Value of the `app.kubernetes.io/instance` label on job and service Pods. The chart sets it to the release name, and its job egress policies select on it. |
+| `GOCDNEXT_K8S_EGRESS_PROXY` | empty | (engine=kubernetes) `http://host:port` of the proxy handed to job pods. No credentials: every job can read it. The chart sets it when `agent.egressProxy.enabled`. |
+| `GOCDNEXT_K8S_EGRESS_NO_PROXY` | empty | (engine=kubernetes) Comma-separated hosts job pods reach directly, in `NO_PROXY` syntax. CIDRs are not passed on to JVM tools, which can't express them. |
 | `GOCDNEXT_K8S_KUBECONFIG` | empty | Path to kubeconfig; empty = in-cluster service account |
 | `GOCDNEXT_K8S_WORKSPACE_MODE` | `isolated` | `isolated` (per-job ephemeral PVC, default since v0.5.0) or `shared` (legacy RWM PVC owned by the agent StatefulSet). See [Kubernetes runtime](/gocdnext/docs/concepts/kubernetes-runtime/). |
 | `GOCDNEXT_K8S_WORKSPACE_PATH` | empty | (mode=shared) Mount path the agent + spawned job pods agree on. Required when mode=shared; ignored in isolated. |

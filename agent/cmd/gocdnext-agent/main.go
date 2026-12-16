@@ -323,6 +323,10 @@ func buildEngine(logger *slog.Logger) (engine.Engine, error) {
 		if !engine.ValidInstance(cfg.Instance) {
 			return nil, fmt.Errorf("GOCDNEXT_K8S_INSTANCE=%q is not a valid Kubernetes label value", cfg.Instance)
 		}
+		var err error
+		if cfg.EgressProxy, cfg.EgressNoProxy, err = jobEgressProxy(os.Getenv); err != nil {
+			return nil, err
+		}
 		// Job-pod scheduling baseline. Names use the JOB_ prefix
 		// to avoid confusion with the agent's own pod nodeSelector
 		// (set on the StatefulSet directly via Helm, not via these

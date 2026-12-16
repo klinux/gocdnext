@@ -1,0 +1,160 @@
+{{- with .Values.agent.egressProxy }}
+{{- if and $.Values.agent.enabled .enabled }}
+{{- if ne $.Values.agent.engine "kubernetes" }}
+{{- fail "agent.egressProxy.enabled requires agent.engine=kubernetes: other engines don't pass the proxy to jobs" }}
+{{- end }}
+{{- if not (has .mode (list "observe" "enforce")) }}
+{{- fail (printf "agent.egressProxy.mode must be observe or enforce, got %q" (toString .mode)) }}
+{{- end }}
+{{- if and (eq .mode "enforce") (not .allow) }}
+{{- fail "agent.egressProxy.mode=enforce with an empty allow list would refuse every destination; run with mode=observe to build the list" }}
+{{- end }}
+{{- $name := include "gocdnext.egressProxy.fullname" $ }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gocdnext.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: egress-proxy
+spec:
+  replicas: {{ .replicas }}
+  # Never below `replicas` serving: without the proxy, jobs have no way out.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels: {{- include "gocdnext.egressProxy.selectorLabels" $ | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "gocdnext.egressProxy.selectorLabels" $ | nindent 8 }}
+      {{- with .podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # It talks to the internet on behalf of untrusted jobs and never to the
+      # Kubernetes API.
+      automountServiceAccountToken: false
+      # preStop + drain + margin.
+      terminationGracePeriodSeconds: {{ add (int .drainSeconds) 20 }}
+      {{- with $.Values.global.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # One node going away must not take every replica. matchLabelKeys counts
+      # only the new pods in a rollout; otherwise they could end up together.
+      topologySpreadConstraints:
+        - topologyKey: kubernetes.io/hostname
+          maxSkew: 1
+          whenUnsatisfiable: {{ .whenUnsatisfiable }}
+          labelSelector:
+            matchLabels: {{- include "gocdnext.egressProxy.selectorLabels" $ | nindent 14 }}
+          matchLabelKeys:
+            - pod-template-hash
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: egress-proxy
+          image: {{ include "gocdnext.image" (dict "root" $ "imageRef" $.Values.agent.image) }}
+          imagePullPolicy: {{ $.Values.agent.image.pullPolicy }}
+          args: [egress-proxy]
+          env:
+            - name: GOCDNEXT_EGRESS_MODE
+              value: {{ .mode | quote }}
+            - name: GOCDNEXT_EGRESS_ALLOW
+              value: {{ join "," .allow | quote }}
+            - name: GOCDNEXT_EGRESS_DRAIN
+              value: {{ printf "%ds" (int .drainSeconds) | quote }}
+          ports:
+            - name: proxy
+              containerPort: 3128
+            - name: metrics
+              containerPort: 9465
+          readinessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            periodSeconds: 15
+            failureThreshold: 4
+          lifecycle:
+            # Keep accepting while the Service stops sending new connections here.
+            preStop:
+              exec:
+                command: [sleep, "5"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources: {{- toYaml .resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gocdnext.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: egress-proxy
+spec:
+  type: ClusterIP
+  selector: {{- include "gocdnext.egressProxy.selectorLabels" $ | nindent 4 }}
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gocdnext.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: egress-proxy
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "gocdnext.egressProxy.selectorLabels" $ | nindent 6 }}
+---
+# The proxy has no client authentication, so this policy is what keeps it from
+# being an open relay: only this release's job pods may use it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gocdnext.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: egress-proxy
+spec:
+  podSelector:
+    matchLabels: {{- include "gocdnext.egressProxy.selectorLabels" $ | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "gocdnext.agent.jobPodLabels" $ | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 3128
+    {{- /* An empty `from` would mean "from anywhere", so no peers = no rule. */}}
+    {{- with .metricsFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 9465
+    {{- end }}
+{{- end }}
+{{- end }}
