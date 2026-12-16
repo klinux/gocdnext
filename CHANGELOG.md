@@ -16,6 +16,11 @@ convention that minor bumps may carry breaking changes until 1.0).
   a secret to an arbitrary host. Jobs and services have separate lists. Needs a
   CNI that enforces NetworkPolicy, and rules for everything your jobs use,
   including the git host.
+- **Egress proxy with a domain allow-list (`gocdnext-agent egress-proxy`).** A
+  forward proxy for HTTP and HTTPS that only connects to listed hosts, with an
+  `observe` mode that logs what would be refused. It never reaches loopback or
+  cloud metadata addresses. Ships in the agent image but is not deployed yet: the
+  Helm wiring that routes jobs through it comes separately.
 
 ### Security
 
