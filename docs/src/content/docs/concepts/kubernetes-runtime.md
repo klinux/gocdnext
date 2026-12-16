@@ -402,6 +402,7 @@ job that unsets them is stopped by the policy.
 | `docker pull` in `docker: true` jobs | Works: the daemon gets the proxy |
 | Image builds with the `docker`, `buildx` and `kaniko` plugins | Work: base images and `RUN` steps get the proxy. For Maven or Gradle inside a Dockerfile, see below |
 | `docker build` and `docker run` in a script | `docker build` pulls base images, but **`RUN` steps and containers don't inherit the proxy**. Pass `--build-arg HTTP_PROXY --build-arg HTTPS_PROXY`, or `-e` for `docker run` |
+| Tests that reach a container by its Docker bridge address, as Testcontainers sometimes does | Fail with a 502: that network exists only inside the pod. Add `172.17.0.0/16` and `"172.17.*"` to `egressProxy.noProxy`; the second form is for the JVM, which can't read CIDRs |
 | Chrome | Always sends Encrypted Client Hello, which the proxy refuses in `enforce`. Turn it off with the [`EncryptedClientHelloEnabled`](https://chromeenterprise.google/policies/#EncryptedClientHelloEnabled) policy |
 | Anything that isn't HTTP(S), such as git over SSH or a database | Can't use the proxy; needs an `egress` rule |
 
