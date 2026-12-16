@@ -268,8 +268,18 @@ EOF
     fi
 fi
 
-if [ "${PLUGIN_CACHE:-}" = "bucket" ]; then
-    # --- cache: bucket → self-managed BuildKit + remote driver (#335) --------
+# The builder is a separate container and gets nothing from our environment. Its
+# proxy goes in by name on the self-managed path below, for the same reason as the
+# AWS keys: a proxy URL can hold a credential.
+proxy_env_args=()
+if [ -n "${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}" ]; then
+    for name in HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy; do
+        [ -n "${!name:-}" ] && proxy_env_args+=(-e "${name}")
+    done
+fi
+
+if [ "${PLUGIN_CACHE:-}" = "bucket" ] || [ ${#proxy_env_args[@]} -gt 0 ]; then
+    # --- cache: bucket or a proxy → self-managed BuildKit + remote driver (#335)
     # The docker-container driver's ONLY way to put env in the builder is
     # `--driver-opt env.NAME=VALUE`, which lands VALUE on `docker buildx
     # create`'s argv (visible via `ps` / /proc/<pid>/cmdline / any sidecar in
@@ -291,7 +301,7 @@ if [ "${PLUGIN_CACHE:-}" = "bucket" ]; then
     mkdir "${STAGE_DIR}/gocdnext"
     staged=0
 
-    bk_create_args=(docker create --rm --privileged --name "${BUILDKIT_CONTAINER}")
+    bk_create_args=(docker create --rm --privileged --name "${BUILDKIT_CONTAINER}" "${proxy_env_args[@]}")
     if [ "${needs_no_checksum}" = "1" ]; then
         # Non-AWS S3 endpoint (GCS/MinIO/R2): recent aws-sdk-go-v2 sends
         # x-amz-checksum-* headers on PutObject by default; those endpoints
@@ -309,7 +319,7 @@ if [ "${PLUGIN_CACHE:-}" = "bucket" ]; then
     # container. Only when static keys are present — the gcs/s3 cache specs
     # already require them; an env-less builder would fall back to its own chain
     # (IMDS/IRSA), which is a separate follow-up.
-    if [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+    if [ "${PLUGIN_CACHE:-}" = "bucket" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
         ( umask 077
           {
             printf '[default]\n'
@@ -367,7 +377,7 @@ if [ "${PLUGIN_CACHE:-}" = "bucket" ]; then
     docker buildx create --name "${BUILDER}" --use \
         --driver remote "docker-container://${BUILDKIT_CONTAINER}" >/dev/null
     docker buildx inspect --bootstrap >/dev/null
-    echo "==> using self-managed BuildKit via remote driver (AWS creds off argv/Config.Env)"
+    echo "==> using self-managed BuildKit via remote driver"
 else
     # --- registry / inline / none → the standard docker-container driver -----
     # No AWS secret is needed for these cache modes, so the argv concern that
@@ -399,6 +409,21 @@ if [ -n "${PLUGIN_BUILD_ARGS:-}" ]; then
         fi
         build_arg_args+=("--build-arg" "${line}")
     done <<<"${ba_raw}"
+fi
+
+# RUN steps inherit nothing from this container, so hand them the job's proxy.
+# Names only: docker reads the value from the environment, which keeps a proxy
+# credential off argv and the log. A build-arg set by the user wins. JVM tools
+# ignore *_PROXY; their options only reach a stage with `ARG JAVA_TOOL_OPTIONS`.
+if [ -n "${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}" ]; then
+    user_args=("${build_arg_args[@]}")
+    for name in HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy JAVA_TOOL_OPTIONS; do
+        [ -n "${!name:-}" ] || continue
+        for arg in "${user_args[@]}"; do
+            [[ "${arg,,}" == "${name,,}="* ]] && continue 2
+        done
+        build_arg_args+=("--build-arg" "${name}")
+    done
 fi
 
 # --push produces a manifest list in one go; without it buildx

@@ -74,6 +74,17 @@ grep -qx "ARG:MSG=hello world" "$W/out/1b" || die "spaced build-arg was split (n
 grep -qx "ARG:EXTRA=1" "$W/out/1b" || die "argv missing EXTRA build-arg" "$(cat "$W/out/1b")"
 [ "$(grep -cx 'ARG:--build-arg' "$W/out/1b")" = "2" ] || die "expected exactly two --build-arg flags" "$(cat "$W/out/1b")"
 
+# 1b'. the job's proxy reaches RUN steps by name only; a user's build-arg wins.
+mock_run "$W/out/1p" -e PLUGIN_IMAGE=reg/app:1 -e HTTP_PROXY=http://SENTINEL:1 -e https_proxy=http://SENTINEL:1 \
+  -e HTTPS_PROXY=http://SENTINEL:1 -e NO_PROXY=.svc -e JAVA_TOOL_OPTIONS=-Dx=1 -e PLUGIN_BUILD_ARGS="https_proxy=http://mine:1"
+for n in HTTP_PROXY NO_PROXY JAVA_TOOL_OPTIONS; do
+  grep -qx "ARG:$n" "$W/out/1p" || die "proxy build-arg $n missing" "$(cat "$W/out/1p")"
+done
+grep -qixE "ARG:https_proxy" "$W/out/1p" && die "must not override the user's https_proxy" "$(cat "$W/out/1p")"
+grep -q SENTINEL "$W/out/1p" && die "proxy value on argv"
+mock_run "$W/out/1q" -e PLUGIN_IMAGE=reg/app:1 -e JAVA_TOOL_OPTIONS=-Xmx1g -e NO_PROXY=x
+grep -q "ARG:--build-arg" "$W/out/1q" && die "no proxy: nothing may be added" "$(cat "$W/out/1q")"
+
 # 1c. credentials → config.json with correct base64 auth, mode 0600 (dir 0700),
 #     password never on argv or in the log.
 PW="sup3r-s3cret-$$"

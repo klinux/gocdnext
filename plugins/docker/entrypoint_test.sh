@@ -17,6 +17,7 @@ cat >"$TMP/docker" <<'EOF'
 #!/usr/bin/env bash
 sub="$1"
 printf '%s\n' "$sub" >>"$TMP_LOG"
+[ "$sub" = build ] && printf 'ARG:%s\n' "$@" >>"$TMP_LOG"
 case "$sub" in
     info)
         n=$(cat "$TMP_INFO_N" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$TMP_INFO_N"
@@ -59,5 +60,30 @@ rc=$?
 [ "$rc" = 1 ] && pass "exit 1 on timeout" || fail "expected exit 1, got $rc"
 case "$out" in *"Docker daemon not reachable"*) pass "clear timeout message" ;; *) fail "missing clear message; got: $out" ;; esac
 grep -q build "$log" && fail "build must NOT run when daemon never came up" || pass "no build on dead daemon"
+
+echo "== 3. the job's proxy reaches RUN steps, by name only =="
+PROXY_ENV=(HTTP_PROXY=http://u:SENTINEL@proxy:3128 HTTPS_PROXY=http://u:SENTINEL@proxy:3128
+    https_proxy=http://u:SENTINEL@proxy:3128 NO_PROXY=.svc JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=proxy)
+build_with() { # build_with <logfile> <env...>
+    : >"$1"; : >"$TMP/n"
+    out=$(env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy -u JAVA_TOOL_OPTIONS \
+        "${base_env[@]}" "${@:2}" TMP_LOG="$1" TMP_INFO_N="$TMP/n" PATH="$TMP:$PATH" bash "$HERE/entrypoint.sh" 2>&1) \
+        || fail "exit $? — $out"
+}
+has() { grep -qx -- "ARG:$2" "$1"; }
+log="$TMP/log3"; build_with "$log" "${PROXY_ENV[@]}"
+for n in HTTP_PROXY HTTPS_PROXY https_proxy NO_PROXY JAVA_TOOL_OPTIONS; do
+    has "$log" "$n" && pass "$n passed" || fail "$n not passed"
+done
+has "$log" http_proxy && fail "unset http_proxy must not be passed" || pass "unset name left out"
+grep -q SENTINEL "$log" && fail "proxy value on argv" || pass "proxy value off argv"
+case "$out" in *SENTINEL*) fail "proxy value in the log" ;; *) pass "proxy value off the log" ;; esac
+
+log="$TMP/log4"; build_with "$log" "${PROXY_ENV[@]}" PLUGIN_BUILD_ARGS="https_proxy=http://mine:1,A=b"
+{ has "$log" https_proxy || has "$log" HTTPS_PROXY; } && fail "must not override the user's build-arg" || pass "user's build-arg wins in both spellings"
+has "$log" HTTP_PROXY && pass "the others are still passed" || fail "HTTP_PROXY missing"
+
+log="$TMP/log5"; build_with "$log" JAVA_TOOL_OPTIONS=-Xmx1g NO_PROXY=x
+grep -q 'ARG:--build-arg' "$log" && fail "no proxy: nothing may be added" || pass "no proxy, no extra build-args"
 
 if [ "$fails" = 0 ]; then echo "ALL PASS"; else echo "SOME FAILED"; exit 1; fi

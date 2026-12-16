@@ -70,6 +70,21 @@ if [ -n "${PLUGIN_BUILD_ARGS:-}" ]; then
     done <<<"${ba_raw}"
 fi
 
+# RUN steps inherit nothing from this container, so hand them the job's proxy.
+# Names only: docker reads the value from the environment, which keeps a proxy
+# credential off argv and the log. A build-arg set by the user wins. JVM tools
+# ignore *_PROXY; their options only reach a stage with `ARG JAVA_TOOL_OPTIONS`.
+if [ -n "${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}" ]; then
+    user_args=("${build_arg_args[@]}")
+    for name in HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy JAVA_TOOL_OPTIONS; do
+        [ -n "${!name:-}" ] || continue
+        for arg in "${user_args[@]}"; do
+            [[ "${arg,,}" == "${name,,}="* ]] && continue 2
+        done
+        build_arg_args+=("--build-arg" "${name}")
+    done
+fi
+
 # Wait for the Docker daemon before building. With `docker: true` in the
 # Kubernetes runtime the daemon is a DinD sidecar that starts in PARALLEL with
 # this task container — `docker build` fired the instant the task starts races

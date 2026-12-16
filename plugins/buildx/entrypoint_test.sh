@@ -241,3 +241,39 @@ grep -q "create --rm --privileged --name gocdnext-buildkitd" "$TMP/bucket-bad.lo
     && fail "path-style/bad: builder was created despite the invalid value"
 
 echo "OK: buildx cache:bucket path-style is opt-in, dual-spec, and validated (#335)"
+
+# --- proxy: the builder and the RUN steps both need it ------------------------
+# BuildKit runs in its own container, which inherits nothing from this one, and
+# RUN steps inherit nothing from BuildKit. Names only: a proxy URL can hold a
+# credential, and this plugin also prints the build command.
+run_proxy() { # run_proxy <logfile> <extra env...>
+    local lf="$1"; shift
+    : >"$TMP/all.log"
+    env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy -u JAVA_TOOL_OPTIONS \
+        PLUGIN_IMAGE="img.example.com/org/app" PLUGIN_CONTEXT="$TMP" \
+        "$@" PATH="$TMP:$PATH" bash "$HERE/entrypoint.sh" >"$TMP/out.log" 2>&1 \
+        || { cat "$TMP/out.log"; fail "proxy: entrypoint exited non-zero"; }
+    cp "$TMP/all.log" "$lf"
+}
+PX=(HTTPS_PROXY=http://u:SENTINELproxy@proxy:3128 https_proxy=http://u:SENTINELproxy@proxy:3128
+    NO_PROXY=.svc,10.0.0.1 JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=proxy)
+run_proxy "$TMP/px.log" "${PX[@]}" AWS_ACCESS_KEY_ID=AKIAEXAMPLEPUBLICID AWS_SECRET_ACCESS_KEY=x
+create="$(grep '^create ' "$TMP/px.log")" || fail "proxy: self-managed BuildKit not created"
+build="$(grep '^buildx build ' "$TMP/px.log")" || fail "proxy: no build"
+for n in HTTPS_PROXY https_proxy NO_PROXY; do
+    [[ "$create " == *" -e $n "* ]] || fail "proxy: builder did not get $n"
+    [[ "$build " == *" --build-arg $n "* ]] || fail "proxy: RUN steps did not get $n"
+done
+[[ "$build " == *" --build-arg JAVA_TOOL_OPTIONS "* ]] || fail "proxy: JVM options not passed"
+[[ "$create" == *JAVA_TOOL_OPTIONS* ]] && fail "proxy: the builder has no JVM"
+grep -q AWS_SHARED "$TMP/px.log" && fail "proxy: AWS credentials staged without cache: bucket"
+grep -q SENTINELproxy "$TMP/px.log" "$TMP/out.log" && fail "proxy: value leaked to argv or the log"
+
+run_proxy "$TMP/px2.log" "${PX[@]}" PLUGIN_BUILD_ARGS="https_proxy=http://mine:1"
+grep '^buildx build ' "$TMP/px2.log" | grep -qE -- '--build-arg (HTTPS_PROXY|https_proxy)( |$)' \
+    && fail "proxy: must not override the user's build-arg"
+
+run_proxy "$TMP/px3.log" JAVA_TOOL_OPTIONS=-Xmx1g NO_PROXY=x
+grep -q -- '--build-arg' "$TMP/px3.log" && fail "no proxy: nothing may be added"
+grep -q -- '--driver remote' "$TMP/px3.log" && fail "no proxy: the standard driver must stay"
+echo "OK: buildx hands the job's proxy to the builder and to RUN steps"

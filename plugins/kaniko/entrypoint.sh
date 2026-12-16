@@ -84,4 +84,17 @@ ${normalised}
 EOF
 fi
 
+# RUN steps don't inherit this container's environment, so hand them the job's
+# proxy. Names only: kaniko reads the value from the environment, which keeps a
+# proxy credential off argv and the log. A build-arg set by the user wins. JVM tools
+# ignore *_PROXY; their options only reach a stage with `ARG JAVA_TOOL_OPTIONS`.
+if [ -n "${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}" ]; then
+    user_args=$(printf '%s' "${PLUGIN_BUILD_ARGS:-}" | tr ',' '\n' | sed 's/^ *//')
+    for name in HTTP_PROXY http_proxy HTTPS_PROXY https_proxy NO_PROXY no_proxy JAVA_TOOL_OPTIONS; do
+        [ -n "$(printenv "${name}")" ] || continue
+        printf '%s\n' "${user_args}" | grep -qi "^${name}=" && continue
+        set -- "$@" --build-arg "${name}"
+    done
+fi
+
 exec /kaniko/executor "$@"
