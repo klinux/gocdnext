@@ -195,6 +195,19 @@ jobs:
             echo "ok   shell engine: refused"
           fi
 
+          # Agent metrics policy. An empty `from` in a rule means "from anywhere", so
+          # no peers must render no rule at all.
+          mp="--set agent.metrics.enabled=true --set agent.metrics.networkPolicy.enabled=true"
+          mtpl=templates/agent-metrics-networkpolicy.yaml
+          for peers in '[]' 'null'; do
+            out="$(render $mp --set-json "agent.metrics.networkPolicy.from=$peers" -s $mtpl)"
+            expect "metrics policy exists, from=$peers" 1 "$(echo "$out" | count '^kind: NetworkPolicy$')"
+            expect "metrics closed, from=$peers" 0 "$(echo "$out" | count 'from:\|ports:')"
+          done
+          out="$(render $mp --set-json 'agent.metrics.networkPolicy.from=[{"podSelector":{"matchLabels":{"app":"scraper"}}}]' -s $mtpl)"
+          expect "metrics peers allowed" 1 "$(echo "$out" | count 'app: scraper$')"
+          expect "on the metrics port only" 1 "$(echo "$out" | count 'port: metrics$')"
+
           # Egress proxy.
           refused() { # <label> <helm args...>
             label=$1; shift
