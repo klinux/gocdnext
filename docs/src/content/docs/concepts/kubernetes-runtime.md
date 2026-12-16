@@ -282,6 +282,59 @@ SA (common when it deploys across many namespaces), keep the same
 verbs — the resources listed above are all namespaced, so the
 ClusterRoleBinding just fans them out.
 
+## Restricting job egress
+
+By default a job can connect anywhere, so a script that receives a secret can
+also post it anywhere. `agent.jobNetworkPolicy` turns that into an allow-list:
+
+```yaml
+agent:
+  jobNetworkPolicy:
+    enabled: true
+    egress:                     # job pods
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: egress-proxy
+        ports:
+          - { protocol: TCP, port: 3128 }
+    serviceEgress: []           # `services:` pods
+```
+
+The chart creates one policy for job pods and one for `services:` pods. Both
+allow cluster DNS and traffic to service pods; everything else needs a rule.
+They are separate because a job can always reach its services: a service with
+open egress would be a way around the jobs' list.
+
+**Before enabling it**, list what your jobs use. With no rules, even the git
+clone fails. Typical needs:
+
+- the git host
+- the gocdnext URL and the object store, for artifacts and caches
+- package and image registries (`docker: true` jobs pull from inside the pod;
+  the node's own image pulls are unaffected)
+- the API server of any cluster a job deploys to
+
+If a URL resolves to a load balancer in the same cluster, most CNIs see the
+traffic as going to the ingress controller's pods, so allow those pods rather
+than the load balancer's IP.
+
+**Limits to know about:**
+
+- The CNI must enforce NetworkPolicy. If it doesn't, the policies exist and do
+  nothing. Check with a job that tries to reach a host you did not allow.
+- Rules match IPs, not hostnames. To allow by domain, permit only a filtering
+  forward proxy and set `HTTPS_PROXY` in the jobs (JVM tools need their own proxy
+  settings).
+- It doesn't stop a leak through a destination you allow, or through DNS
+  queries. Keep credentials short-lived with
+  [`id_tokens`](/gocdnext/docs/concepts/id-tokens/) where you can.
+- The policies select pods by a label the agent adds, so the agent must be at
+  least the version that introduced this option. If you pin `agent.image.tag` to
+  an older one, the policies match nothing. Pods already running when you upgrade
+  are not covered either.
+- Policies add up: another NetworkPolicy selecting the same pods can allow more.
+
 ## Failure modes
 
 **Init container fails.** Pod ends in `Init:Error`. The agent tails

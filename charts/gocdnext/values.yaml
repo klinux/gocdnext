@@ -155,6 +155,45 @@ agent:
     networkPolicy:
       enabled: false
       from: []
+  # jobNetworkPolicy restricts where job pods and their `services:` pods may
+  # CONNECT TO, so a script can't post a secret to an arbitrary host. Off by
+  # default. Needs engine=kubernetes and a CNI that enforces NetworkPolicy
+  # (Calico, Cilium, GKE Dataplane V2); on any other CNI the policies are created
+  # and silently do nothing.
+  #
+  # Once enabled, only DNS and job -> service traffic is allowed until you add
+  # rules: with an empty `egress` even the git clone fails. A job usually needs
+  # its git host, the gocdnext URL and object store (artifacts, cache), package
+  # registries, and any deploy target's API server. `docker: true` jobs also pull
+  # and push images from inside the pod. Image pulls for the pod itself are done
+  # by the node and are not affected.
+  #
+  # NetworkPolicy matches IPs, not hostnames. To allow by domain, point `egress`
+  # at a filtering forward proxy only, and set HTTPS_PROXY in the jobs.
+  jobNetworkPolicy:
+    enabled: false
+    # Peers reachable on port 53. Add your node-local DNS cache here if the
+    # cluster runs one (e.g. ipBlock 169.254.20.10/32).
+    dnsPeers:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+    # Extra NetworkPolicy egress rules for JOB pods, verbatim. Example:
+    #   egress:
+    #     - to:
+    #         - namespaceSelector:
+    #             matchLabels:
+    #               kubernetes.io/metadata.name: egress-proxy
+    #       ports:
+    #         - protocol: TCP
+    #           port: 3128
+    egress: []
+    # Same, for `services:` pods. Separate on purpose: a job can relay through a
+    # service, so only allow here what a service itself really needs.
+    serviceEgress: []
   # serviceMonitor: Prometheus Operator scrape config for the agent. Requires
   # metrics.enabled (there is no endpoint/Service to scrape otherwise).
   serviceMonitor:

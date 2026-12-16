@@ -91,3 +91,21 @@ Returns a single env entry rendered YAML.
   value: {{ required "database.url is required when devDatabase.enabled=false and database.existingSecret is empty" .Values.database.url | quote }}
 {{- end -}}
 {{- end -}}
+
+{{/*
+DNS egress rule for the job/service network policies. Emits nothing when
+dnsPeers is empty: an empty `to` means EVERY destination in a NetworkPolicy, so
+rendering it would open port 53 to the internet instead of closing it.
+Context: .Values.agent.jobNetworkPolicy
+*/}}
+{{- define "gocdnext.agent.dnsEgress" -}}
+{{- with .dnsPeers -}}
+- to:
+    {{- toYaml . | nindent 4 }}
+  ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+{{- end }}
+{{- end }}

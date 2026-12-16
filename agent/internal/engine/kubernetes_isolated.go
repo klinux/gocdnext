@@ -436,7 +436,7 @@ func (k *Kubernetes) BuildIsolatedJobPodSpec(spec IsolatedJobSpec) (*corev1.Pod,
 		})
 	}
 
-	labels := podLabelsIsolated(spec)
+	labels := k.withInstance(podLabelsIsolated(spec))
 
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
