@@ -122,7 +122,12 @@ type KubernetesConfig struct {
 	// Instance is stamped as app.kubernetes.io/instance on every pod the agent
 	// creates (empty = no label). The chart sets it to the release name so its
 	// NetworkPolicies select only this release's pods.
-	Instance           string
+	Instance string
+	// EgressProxy is the http://host:port of a forward proxy handed to every
+	// container of a job pod that opens connections. Empty = none.
+	EgressProxy string
+	// EgressNoProxy lists what those containers reach directly, in NO_PROXY syntax.
+	EgressNoProxy      []string
 	KubeconfigPath     string // empty = in-cluster
 	WorkspacePVCName   string // shared mode: PVC the agent + jobs co-mount. Ignored in isolated mode.
 	WorkspaceMountPath string // default "/workspace"
@@ -501,6 +506,7 @@ func (k *Kubernetes) BuildPodSpec(spec ScriptSpec) *corev1.Pod {
 		specEnv = withOutputsEnv(specEnv, path.Join(workDir, spec.OutputsRelPath))
 	}
 
+	specEnv = k.withProxyEnv(specEnv, spec.HostAliases)
 	env := make([]corev1.EnvVar, 0, len(specEnv)+1)
 	for k, v := range specEnv {
 		env = append(env, corev1.EnvVar{Name: k, Value: v})
@@ -590,9 +596,9 @@ func (k *Kubernetes) BuildPodSpec(spec ScriptSpec) *corev1.Pod {
 		containers = append(containers, corev1.Container{
 			Name:  "dind",
 			Image: k.cfg.DinDImage,
-			Env: []corev1.EnvVar{
+			Env: append([]corev1.EnvVar{
 				{Name: "DOCKER_TLS_CERTDIR", Value: ""},
-			},
+			}, k.proxyEnvVars(spec.HostAliases)...),
 			Args: []string{
 				"--host=tcp://0.0.0.0:" + strconv.Itoa(dindTCPPort),
 				"--host=unix:///var/run/docker.sock",

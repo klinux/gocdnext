@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gocdnext/gocdnext/agent/internal/egress"
+	"github.com/gocdnext/gocdnext/agent/internal/engine"
 )
 
 type egressConfig struct {
@@ -78,4 +79,23 @@ func runEgressProxy(logger *slog.Logger, getenv func(string) string) error {
 	logger.Info("egress proxy started", "version", Version, "mode", string(cfg.mode),
 		"allow_entries", cfg.policy.Len(), "listen", cfg.listen, "admin_listen", cfg.adminListen)
 	return proxy.Serve(ctx, ln, adminLn, cfg.drain)
+}
+
+// jobEgressProxy reads the proxy that job pods are told to use, and what they
+// reach without it. The cluster's API server is always in the second group: its
+// in-cluster address is an IP, which only a network policy rule can allow.
+func jobEgressProxy(getenv func(string) string) (proxy string, noProxy []string, err error) {
+	proxy = strings.TrimSpace(getenv("GOCDNEXT_K8S_EGRESS_PROXY"))
+	for _, e := range strings.Split(getenv("GOCDNEXT_K8S_EGRESS_NO_PROXY"), ",") {
+		if e = strings.TrimSpace(e); e != "" {
+			noProxy = append(noProxy, e)
+		}
+	}
+	if err := engine.ValidateEgressProxy(proxy, noProxy); err != nil {
+		return "", nil, fmt.Errorf("GOCDNEXT_K8S_EGRESS_PROXY / GOCDNEXT_K8S_EGRESS_NO_PROXY: %w", err)
+	}
+	if api := getenv("KUBERNETES_SERVICE_HOST"); proxy != "" && api != "" {
+		noProxy = append(noProxy, api)
+	}
+	return proxy, noProxy, nil
 }

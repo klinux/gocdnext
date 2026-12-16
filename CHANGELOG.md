@@ -19,8 +19,13 @@ convention that minor bumps may carry breaking changes until 1.0).
 - **Egress proxy with a domain allow-list (`gocdnext-agent egress-proxy`).** A
   forward proxy for HTTP and HTTPS that only connects to listed hosts, with an
   `observe` mode that logs what would be refused. It never reaches loopback or
-  cloud metadata addresses. Ships in the agent image but is not deployed yet: the
-  Helm wiring that routes jobs through it comes separately.
+  cloud metadata addresses.
+- **Helm: allow job egress by domain (`agent.egressProxy`).** Off by default. Runs
+  that proxy next to the agents and points job pods at it, including JVM tools and
+  the Docker daemon of `docker: true` jobs. With `agent.jobNetworkPolicy` it
+  becomes the only way out. Follow the rollout steps in "Restricting job egress":
+  enabling both at once breaks running jobs. `RUN` steps of a `docker build` don't
+  inherit the proxy and need `--build-arg`.
 
 ### Security
 

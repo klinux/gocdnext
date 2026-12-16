@@ -323,9 +323,12 @@ than the load balancer's IP.
 
 - The CNI must enforce NetworkPolicy. If it doesn't, the policies exist and do
   nothing. Check with a job that tries to reach a host you did not allow.
-- Rules match IPs, not hostnames. To allow by domain, permit only a filtering
-  forward proxy and set `HTTPS_PROXY` in the jobs (JVM tools need their own proxy
-  settings).
+- Rules match IPs, not hostnames. To allow by domain, use the
+  [egress proxy](#allowing-by-domain).
+- Some CNIs apply a policy a moment after the pod starts, and a job's first
+  connection can slip through; kind's default CNI does. Calico did not in our
+  tests. Check with a job whose *first* command connects to a host you did not
+  allow.
 - It doesn't stop a leak through a destination you allow, or through DNS
   queries. Keep credentials short-lived with
   [`id_tokens`](/gocdnext/docs/concepts/id-tokens/) where you can.
@@ -334,6 +337,82 @@ than the load balancer's IP.
   an older one, the policies match nothing. Pods already running when you upgrade
   are not covered either.
 - Policies add up: another NetworkPolicy selecting the same pods can allow more.
+
+### Allowing by domain
+
+`agent.egressProxy` runs a forward proxy that only connects to the domains you
+list, and points every job pod at it. Together with `jobNetworkPolicy`, which
+makes it the only way out, jobs reach the listed domains and nothing else:
+
+```yaml
+agent:
+  egressProxy:
+    enabled: true
+    mode: enforce               # observe while you build the list
+    allow:
+      - github.com
+      - "*.example.com"         # subdomains, not example.com itself
+      - registry.example.com:8443
+  jobNetworkPolicy:
+    enabled: true               # already allows job pods to reach the proxy
+```
+
+The chart runs two replicas on different nodes, without a Kubernetes token. Only
+this release's job pods can connect to them. `services:` pods don't get the proxy.
+
+#### Turning it on
+
+Each step needs the previous one finished. Skipping ahead breaks running jobs.
+
+1. **Proxy in `observe`, policy off.** Set `egressProxy.enabled: true` and upgrade
+   to a version that has it. Nothing is blocked yet. Then wait for:
+   - the proxy: `kubectl rollout status deploy/<release>-gocdnext-egress-proxy`
+   - all agents: `kubectl rollout status sts/<release>-gocdnext-agent`
+   - job pods from before the upgrade to finish. They have neither the proxy
+     settings nor, coming from an older version, the label the policy selects on:
+     `kubectl get pods -l app.kubernetes.io/name=gocdnext-job --sort-by=.metadata.creationTimestamp`
+2. **Build the list.** Run your usual pipelines for a few days and collect the
+   hosts logged as `would_deny`:
+   `kubectl logs -l app.kubernetes.io/component=egress-proxy --prefix --tail=-1 | grep would_deny`.
+   Only traffic that uses the proxy shows up here; a tool that ignores it still
+   connects directly.
+3. **Policy on, still `observe`.** Set `jobNetworkPolicy.enabled: true`, plus an
+   `egress` rule for whatever jobs reach directly (`noProxy` hosts, the API
+   server). This is where tools that ignore the proxy start failing, usually with
+   a timeout, while unlisted domains still work. Fix those, and add the new
+   `would_deny` hosts.
+4. **`mode: enforce`**, once `would_deny` stays quiet.
+
+To back out, undo the last step: `observe` re-opens unlisted domains, and
+disabling `jobNetworkPolicy` re-opens direct connections. Disable the policy
+before the proxy, never the other way around.
+
+#### What jobs see
+
+Job containers get `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in both spellings.
+`NO_PROXY` holds localhost, the cloud metadata address, the API server, the job's
+`services:` and `egressProxy.noProxy`. A job that sets its own proxy keeps it; its
+`NO_PROXY` is added to ours. These variables are a convenience, not the control: a
+job that unsets them is stopped by the policy.
+
+| Tool | Behaviour |
+| --- | --- |
+| git, curl, npm, pip, Go | Work as they are |
+| Maven, Gradle, other JVM tools | Configured through `JAVA_TOOL_OPTIONS`. The JVM prints a `Picked up JAVA_TOOL_OPTIONS` line on stderr. A value baked into the image is replaced; one set in the job is kept after ours |
+| `docker pull` in `docker: true` jobs | Works: the daemon gets the proxy |
+| `RUN` steps in `docker build`, and `docker run` | **Don't inherit it.** Pass `--build-arg HTTP_PROXY --build-arg HTTPS_PROXY`, or `-e` for `docker run`. The image-building plugins (`docker`, `buildx` and similar) are not adapted yet, so test them in step 3 |
+| Chrome | Always sends Encrypted Client Hello, which the proxy refuses in `enforce`. Turn it off with the [`EncryptedClientHelloEnabled`](https://chromeenterprise.google/policies/#EncryptedClientHelloEnabled) policy |
+| Anything that isn't HTTP(S), such as git over SSH or a database | Can't use the proxy; needs an `egress` rule |
+
+#### Operating it
+
+All job traffic depends on these pods, so prefer nodes that are not preemptible
+(`egressProxy.nodeSelector`). Replacing a pod is safe: it stops taking new
+connections and gives open transfers `drainSeconds` to finish. On a single-node
+cluster set `whenUnsatisfiable: ScheduleAnyway`, or the second replica stays
+Pending. Metrics are closed until you set `metricsFrom`; see
+[the proxy reference](/gocdnext/docs/reference/env-vars/#egress-proxy-gocdnext-agent-egress-proxy)
+for what is logged and counted.
 
 ## Failure modes
 
