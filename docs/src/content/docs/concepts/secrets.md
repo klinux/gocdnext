@@ -115,6 +115,18 @@ toggle (*Project → Secrets → New/Rotate*, or `expose_on_pr` on the API):
 - The same gate covers a runner profile's `{{secret:NAME}}` global
   interpolation: a PR-selectable profile can't read a closed global.
 
+Two other credentials are refused outright on a run that uses the PR's own
+config, with no per-item opt-in: a job's
+[`cluster:`](/gocdnext/docs/concepts/clusters/) (the kubeconfig is never
+resolved) and a [native deploy](/gocdnext/docs/concepts/native-deploy/) to an
+environment with a registered or declared target. Both fail the job. PR runs on
+the base branch's config are unaffected.
+
+`id_tokens` are still minted for PR runs, under the separate
+[`:pull_request` subject](/gocdnext/docs/concepts/id-tokens/#the-sub-grammar-pin-your-policies-here).
+Make sure no cloud policy matches it with a wildcard such as
+`project:{slug}:*`.
+
 :::caution[Literal secrets in runner profiles]
 The gate protects **named** secrets. A **literal** value stored in a runner
 profile's own `secrets:` section is **not** gated — a PR that selects that

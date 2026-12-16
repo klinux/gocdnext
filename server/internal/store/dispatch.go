@@ -94,6 +94,14 @@ type RunForDispatch struct {
 	CauseDetail json.RawMessage
 }
 
+// IsPRHead reports whether this run executes the definition from a pull
+// request's own head, i.e. its jobs were written by the PR author and not
+// reviewed. The marker is store-set (prHeadCauseDetail), so PR metadata can't
+// spoof or clear it.
+func (r RunForDispatch) IsPRHead() bool {
+	return isPRHeadCauseDetail(r.CauseDetail)
+}
+
 // OtherRunningRunForPipeline returns the run_id of an in-flight
 // predecessor blocking this run from advancing past the serial-
 // concurrency gate, or (uuid.Nil, false, nil) when no predecessor

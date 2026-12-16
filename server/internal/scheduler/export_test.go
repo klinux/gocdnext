@@ -62,3 +62,9 @@ func MintIDTokensForTest(s *Scheduler, ctx context.Context, run store.RunForDisp
 func ResolveJobSecretsForTest(s *Scheduler, ctx context.Context, run store.RunForDispatch, jobName string) (map[string]string, error) {
 	return s.resolveJobSecrets(ctx, run, jobName)
 }
+
+// ResolveClusterKubeconfigForTest exposes the dispatch-path `cluster:`
+// resolution so a black-box test can lock the PR-head refusal.
+func ResolveClusterKubeconfigForTest(s *Scheduler, ctx context.Context, run store.RunForDispatch, job store.DispatchableJob) (string, []string, error) {
+	return s.resolveClusterKubeconfig(ctx, run, job)
+}
