@@ -8,6 +8,14 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+### Added
+
+- **Egress proxy with a domain allow-list (`gocdnext-agent egress-proxy`).** A
+  forward proxy for HTTP and HTTPS that only connects to listed hosts, with an
+  `observe` mode that logs what would be refused. It never reaches loopback or
+  cloud metadata addresses. Ships in the agent image but is not deployed yet: the
+  Helm wiring that routes jobs through it comes separately.
+
 ### Security
 
 - **Pull requests running their own config can no longer use `cluster:` or native

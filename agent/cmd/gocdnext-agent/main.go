@@ -31,7 +31,7 @@ var Version = "dev"
 
 func main() {
 	// Subcommand dispatch. Kept hand-rolled (no cobra) because the
-	// surface is small: version + prep. Anything else falls through
+	// surface is small: version + prep + egress-proxy. Anything else falls through
 	// to the historical "no subcommand" agent main loop.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -45,6 +45,14 @@ func main() {
 			// containers on this exit code — non-zero = pod fails.
 			if err := runPrep(os.Args[2:]); err != nil {
 				fmt.Fprintln(os.Stderr, "prep:", err)
+				os.Exit(1)
+			}
+			return
+		case "egress-proxy":
+			// Standalone forward proxy for job egress; deployed as its own
+			// pod from this same image. Never talks to the server.
+			if err := runEgressProxy(slog.New(slog.NewJSONHandler(os.Stdout, nil)), os.Getenv); err != nil {
+				fmt.Fprintln(os.Stderr, "egress-proxy:", err)
 				os.Exit(1)
 			}
 			return

@@ -164,6 +164,29 @@ the chart's `agent:` values block.
 | `GOCDNEXT_K8S_WORKSPACE_SIZE` | `20Gi` | (mode=isolated) Resource request for the ephemeral PVC. |
 | `GOCDNEXT_K8S_AGENT_IMAGE` | empty | (mode=isolated, required) The agent image reference used by the `prep` init container — it re-execs itself inside the pod to clone materials. Wire to the same image you deploy the agent from. |
 
+## Egress proxy (`gocdnext-agent egress-proxy`)
+
+A forward proxy that only connects to the hosts you list. It ships in the agent
+image and runs as its own pod. On its own it restricts nothing, because a script
+can ignore proxy settings: a NetworkPolicy has to make it the job pods' only way
+out, and only job pods should be able to reach it.
+
+| Var | Default | Notes |
+|---|---|---|
+| `GOCDNEXT_EGRESS_ALLOW` | empty | Entries separated by commas or newlines: `host`, `host:port`, `*.example.com`, `*.example.com:8443`. The port defaults to 443. A wildcard covers all subdomains but not the domain itself. A malformed entry stops the proxy from starting. |
+| `GOCDNEXT_EGRESS_MODE` | `enforce` | `enforce` refuses unlisted hosts with a 403. `observe` lets them through and logs them as `would_deny`, to help build the list. |
+| `GOCDNEXT_EGRESS_LISTEN` | `:3128` | Proxy listener |
+| `GOCDNEXT_EGRESS_ADMIN_LISTEN` | `:9465` | `/metrics` and `/healthz`, unauthenticated |
+| `GOCDNEXT_EGRESS_DRAIN` | `5m` | How long open transfers may finish after SIGTERM. Keep the pod's termination grace period longer. |
+
+- Handles HTTP and HTTPS only. Other protocols need NetworkPolicy rules.
+- HTTPS is not decrypted, so the list decides on the host, not the path: allowing
+  a host that serves many tenants (a git host, an object store) allows all of them.
+- Loopback, link-local and cloud metadata addresses are refused in both modes,
+  even for a listed name that resolves to one.
+- Each unlisted host is logged at most once a minute. `gocdnext_egress_requests_total{decision}`
+  counts every request.
+
 ## Observability
 
 | Var | Default | Notes |
