@@ -418,17 +418,87 @@ func TestGitHubApp_CheckSuiteMultiAppAuthenticates(t *testing.T) {
 	}
 }
 
-func TestGitHubApp_EventWithUnknownAppIDDoesNotTryOtherSecrets(t *testing.T) {
+// GitHub delivers check_run and check_suite events for every App's checks on the
+// repo, GitHub Actions' included, signed with OUR webhook secret. The app id in
+// the payload is the check's creator, not the receiver. Those deliveries must be
+// verified and ignored, not 401ed: a 401 fills the log and GitHub's delivery list.
+func TestGitHubApp_OtherAppsCheckEventsAreIgnored(t *testing.T) {
+	const actionsAppID = 15368
+	tests := []struct {
+		name  string
+		event string
+		body  []byte
+	}{
+		{"check_run completed", "check_run",
+			checkRunBody("completed", "", 777, actionsAppID, testInstID)},
+		{"check_run created", "check_run",
+			checkRunBody("created", "", 778, actionsAppID, testInstID)},
+		{"check_suite completed", "check_suite",
+			checkSuiteBody("completed", actionsAppID, testInstID)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.SetupPool(t)
+			srv := newAppServer(t, store.New(pool))
+			resp := postApp(t, srv, tt.event, "foreign-"+tt.event, tt.body, signBody(tt.body))
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
+			}
+		})
+	}
+}
+
+// A check run of another App never re-runs anything, even if it names one of our
+// runs: only the App that created a check run is asked to re-run it.
+func TestGitHubApp_OtherAppsRerequestDoesNotRerun(t *testing.T) {
 	pool := dbtest.SetupPool(t)
 	s := store.New(pool)
 	srv := newAppServer(t, s)
+	runID := seedRerunnableRun(t, pool, s, true)
 
-	body := checkSuiteBody("rerequested", testAppID+999, testInstID)
-	resp := postApp(t, srv, "check_suite", "cs-unknown", body, signBody(body))
+	body := checkRunBody("rerequested", runID.String(), testCheckID, testAppID+999, testInstID)
+	resp := postApp(t, srv, "check_run", "foreign-rerun", body, signBody(body))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
+	}
+	if n := runCount(t, pool, "app-rerun"); n != 1 {
+		t.Errorf("run count = %d, want 1 (another App's check run must not re-run)", n)
+	}
+}
+
+func TestGitHubApp_OtherAppsCheckEventWithBadSignatureRejected(t *testing.T) {
+	pool := dbtest.SetupPool(t)
+	srv := newAppServer(t, store.New(pool))
+
+	body := checkSuiteBody("completed", testAppID+999, testInstID)
+	resp := postApp(t, srv, "check_suite", "foreign-bad", body, signBodyWith(body, "not-our-secret"))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401 for unknown app_id even with another valid configured secret; body=%s",
-			resp.StatusCode, readBody(t, resp))
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+// When the payload names one of our Apps, only that App's secret is tried: a
+// body signed with another configured App's secret stays rejected.
+func TestGitHubApp_KnownAppIDDoesNotTryOtherSecrets(t *testing.T) {
+	pool := dbtest.SetupPool(t)
+	s := store.New(pool)
+	srv := newAppServer(t, s)
+	otherID := testAppID + 1
+	if _, err := s.UpsertVCSIntegration(context.Background(), store.UpsertVCSIntegrationInput{
+		Name: "other-app", Kind: "github_app", AppID: &otherID,
+		WebhookSecret: "other-secret", Enabled: true,
+	}); err != nil {
+		t.Fatalf("seed second app: %v", err)
+	}
+
+	body := checkSuiteBody("rerequested", testAppID, testInstID)
+	resp := postApp(t, srv, "check_suite", "cs-cross", body, signBodyWith(body, "other-secret"))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 for our app_id signed with another App's secret", resp.StatusCode)
 	}
 }
 

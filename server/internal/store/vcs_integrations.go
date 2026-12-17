@@ -160,28 +160,6 @@ type AppWebhookIntegration struct {
 	PrivateKeyPEM []byte
 }
 
-// AppWebhookIntegrationByAppID returns the full internal candidate for one App
-// id. The webhook handler uses the returned identity after HMAC verification so
-// app-less payloads cannot be authenticated by App A and executed as App B.
-func (s *Store) AppWebhookIntegrationByAppID(ctx context.Context, appID int64) (AppWebhookIntegration, error) {
-	ints, err := s.AppWebhookIntegrations(ctx)
-	if err != nil {
-		return AppWebhookIntegration{}, err
-	}
-	var found AppWebhookIntegration
-	n := 0
-	for _, in := range ints {
-		if in.AppID == appID {
-			found = in
-			n++
-		}
-	}
-	if n != 1 {
-		return AppWebhookIntegration{}, ErrAppWebhookSecretNotResolved
-	}
-	return found, nil
-}
-
 // AppWebhookIntegrations returns every enabled GitHub App row with a webhook
 // secret and positive app id. It intentionally keeps rows whose private key is
 // missing/invalid-looking; HMAC auth can still succeed, and the webhook handler

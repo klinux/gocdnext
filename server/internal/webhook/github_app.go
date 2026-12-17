@@ -69,7 +69,7 @@ func (h *Handler) HandleGitHubApp(w http.ResponseWriter, r *http.Request) {
 		rec.status = store.WebhookStatusAccepted
 		w.WriteHeader(http.StatusNoContent)
 	case "check_run":
-		h.handleCheckRerun(w, r, body, delivery, rec)
+		h.handleCheckRerun(w, r, body, delivery, rec, auth)
 	case "merge_group":
 		h.handleMergeGroup(w, r, body, delivery, rec, auth)
 	default:
@@ -110,7 +110,9 @@ func newAppWebhookAuth(in store.AppWebhookIntegration) *appWebhookAuth {
 // shape with app.id), it selects that candidate secret first. Some App events,
 // including GitHub's documented merge_group payload, only carry installation.id;
 // for those we try every enabled App webhook secret and let HMAC be the
-// authority. The body is still trusted for nothing until this returns true.
+// authority. check_run/check_suite events of another App's checks carry that
+// App's id; GitHub still signs them with ours, so they go through HMAC too and
+// are ignored. The body is still trusted for nothing until this returns true.
 func (h *Handler) verifyAppSignature(ctx context.Context, event, delivery string, body []byte, signature string, rec *deliveryRec, w http.ResponseWriter) (*appWebhookAuth, bool) {
 	var appID int64
 	switch event {
@@ -128,27 +130,6 @@ func (h *Handler) verifyAppSignature(ctx context.Context, event, delivery string
 		}
 	}
 
-	if appID != 0 {
-		integration, err := h.store.AppWebhookIntegrationByAppID(ctx, appID)
-		if err == nil && integration.WebhookSecret != "" {
-			if err := github.VerifySignature(integration.WebhookSecret, body, signature); err != nil {
-				rec.status = store.WebhookStatusRejected
-				rec.errText = "invalid signature: " + err.Error()
-				h.log.Warn("github app webhook: signature rejected",
-					"event", event, "delivery", delivery, "app_id", appID, "err", err)
-				http.Error(w, "invalid signature", http.StatusUnauthorized)
-				return nil, false
-			}
-			return newAppWebhookAuth(integration), true
-		}
-		rec.status = store.WebhookStatusRejected
-		rec.errText = "app webhook secret not resolved"
-		h.log.Warn("github app webhook: app id secret not resolved",
-			"event", event, "delivery", delivery, "app_id", appID, "err", err)
-		http.Error(w, "unknown or unconfigured github app", http.StatusUnauthorized)
-		return nil, false
-	}
-
 	integrations, err := h.store.AppWebhookIntegrations(ctx)
 	if err != nil || len(integrations) == 0 {
 		rec.status = store.WebhookStatusRejected
@@ -158,6 +139,40 @@ func (h *Handler) verifyAppSignature(ctx context.Context, event, delivery string
 		http.Error(w, "unknown or unconfigured github app", http.StatusUnauthorized)
 		return nil, false
 	}
+
+	if appID != 0 {
+		var matched []store.AppWebhookIntegration
+		for _, in := range integrations {
+			if in.AppID == appID {
+				matched = append(matched, in)
+			}
+		}
+		switch {
+		case len(matched) == 1:
+			if err := github.VerifySignature(matched[0].WebhookSecret, body, signature); err != nil {
+				rec.status = store.WebhookStatusRejected
+				rec.errText = "invalid signature: " + err.Error()
+				h.log.Warn("github app webhook: signature rejected",
+					"event", event, "delivery", delivery, "app_id", appID, "err", err)
+				http.Error(w, "invalid signature", http.StatusUnauthorized)
+				return nil, false
+			}
+			return newAppWebhookAuth(matched[0]), true
+		case len(matched) == 0 && (event == "check_run" || event == "check_suite"):
+			// Another App's check (GitHub Actions, a linter...): GitHub sends us
+			// those too, signed with our secret. The payload's app id is the
+			// check's creator, so HMAC picks our App below; handleCheckRerun
+			// never acts on a check another App created.
+		default:
+			rec.status = store.WebhookStatusRejected
+			rec.errText = "app webhook secret not resolved"
+			h.log.Warn("github app webhook: app id secret not resolved",
+				"event", event, "delivery", delivery, "app_id", appID, "matches", len(matched))
+			http.Error(w, "unknown or unconfigured github app", http.StatusUnauthorized)
+			return nil, false
+		}
+	}
+
 	for _, integration := range integrations {
 		if github.VerifySignature(integration.WebhookSecret, body, signature) == nil {
 			return newAppWebhookAuth(integration), true
@@ -175,7 +190,7 @@ func (h *Handler) verifyAppSignature(ctx context.Context, event, delivery string
 // acts; everything is cross-checked against the persisted run↔check identity,
 // deduped by delivery id, and re-run through the shared store.RerunRun (whose
 // terminal guard both this and the HTTP path rely on).
-func (h *Handler) handleCheckRerun(w http.ResponseWriter, r *http.Request, body []byte, delivery string, rec *deliveryRec) {
+func (h *Handler) handleCheckRerun(w http.ResponseWriter, r *http.Request, body []byte, delivery string, rec *deliveryRec, auth *appWebhookAuth) {
 	ev, err := github.ParseCheckRunEvent(body)
 	if err != nil {
 		rec.status = store.WebhookStatusError
@@ -185,6 +200,15 @@ func (h *Handler) handleCheckRerun(w http.ResponseWriter, r *http.Request, body 
 	}
 	if ev.Action != "rerequested" {
 		rec.status = store.WebhookStatusIgnored
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if ev.AppID != auth.integration.AppID {
+		// GitHub only asks the creator to re-run a check: a rerequest naming
+		// another App is not ours to act on, whatever its external_id says.
+		rec.status = store.WebhookStatusIgnored
+		h.log.Info("github app re-run: check run of another app",
+			"delivery", delivery, "app_id", ev.AppID, "receiver_app_id", auth.integration.AppID)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

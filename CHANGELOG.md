@@ -8,6 +8,14 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The GitHub App webhook no longer refuses other Apps' check events.** GitHub
+  sends the App every `check_run` and `check_suite` event of the repository, GitHub
+  Actions' included, and they were answered with 401: the server log and the App's
+  delivery list filled with failures. They are now verified and ignored. A re-run
+  request still acts only on a check run the App created itself.
+
 ## v0.134.0 — 2026-12-17
 
 ### Before you upgrade
