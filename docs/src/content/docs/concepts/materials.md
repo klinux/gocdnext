@@ -174,6 +174,22 @@ is auditable (who clicked, when) and pairs naturally with
 [approval gates](/gocdnext/docs/concepts/approvals/) when the
 operation needs a second pair of eyes.
 
+## Definition snapshot
+
+A run executes the pipeline definition it was **created** with: jobs, scripts,
+images, services, variables and notifications. Applying a new `.gocdnext/` while it
+waits for an approval or an agent doesn't change it.
+
+| Action | Definition used |
+|---|---|
+| Rerun a job, or roll back to a past deploy | the run's own snapshot |
+| Rerun the whole run | the pipeline's current one (it is a new run) |
+
+What an administrator controls is always read at dispatch: secret values and their
+exposure, runner profile environment, cluster authorization, environment freezes
+and the registered deploy target. That includes `deploy.target`: an old run follows
+the target the pipeline declares now and never restores a previous one.
+
 ## Revisions snapshot
 
 Every run stores a `revisions` JSONB at create time — a snapshot

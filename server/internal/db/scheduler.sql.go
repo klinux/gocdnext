@@ -144,7 +144,7 @@ func (q *Queries) CountDispatchableJobs(ctx context.Context) (int64, error) {
 const getRunForDispatch = `-- name: GetRunForDispatch :one
 SELECT r.id, r.pipeline_id, p.project_id, r.counter, r.status, r.revisions, r.ref,
        r.cause, r.cause_detail, r.service_generation,
-       p.definition, p.config_path,
+       COALESCE(NULLIF(r.definition, '{}'::jsonb), p.definition) AS definition, p.config_path,
        pr.notifications AS project_notifications,
        pr.slug AS project_slug
 FROM runs r
@@ -171,10 +171,12 @@ type GetRunForDispatchRow struct {
 	ProjectSlug          string
 }
 
-// project_notifications tags along so the dispatcher can resolve
-// synth notification jobs that inherited their spec from the
-// project (pipeline didn't declare `notifications:`). Single
-// round-trip keeps the dispatch hot path tight.
+// definition is the run's OWN snapshot (migration 00067): what a run executes is
+// fixed when it is created, whatever is applied to the pipeline afterwards. Only
+// runs that predate the snapshot carry '{}' and fall back to the pipeline.
+//
+// project_notifications matters only to runs created before inherited
+// notifications were captured in that snapshot; newer ones never read it.
 //
 // r.cause + r.cause_detail come along because scheduler/civars.go
 // materialises CI_CAUSE + the cause-specific env vars from them

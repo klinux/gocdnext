@@ -344,6 +344,34 @@ func effectiveDefFromPipeline(p domain.Pipeline) (runDefinition, error) {
 	return runDefinition{pipeline: p, bytes: bytes}, nil
 }
 
+// withInheritedNotifications resolves notification inheritance into the
+// definition, so the snapshot holds the list the run was created with and a later
+// change to the project's list can't reach it:
+//
+//	pipeline silent (nil)         → inherit from project
+//	pipeline explicit, non-empty  → use pipeline (project ignored)
+//	pipeline explicit, empty ([]) → use pipeline (opt-out; project ignored)
+//
+// The store-side JSON round-trip preserves nil vs empty on the pipeline side
+// (parser pre-allocates `[]` when the YAML key is present, leaves nil when
+// absent) so this check is reliable. Nothing to inherit returns the definition
+// untouched, bytes included.
+func withInheritedNotifications(def runDefinition, projectNotifs []byte) (runDefinition, error) {
+	if def.pipeline.Notifications != nil || len(projectNotifs) == 0 {
+		return def, nil
+	}
+	var inherited []domain.Notification
+	if err := json.Unmarshal(projectNotifs, &inherited); err != nil {
+		return runDefinition{}, fmt.Errorf("store: decode project notifications: %w", err)
+	}
+	if len(inherited) == 0 {
+		return def, nil
+	}
+	p := def.pipeline
+	p.Notifications = inherited
+	return effectiveDefFromPipeline(p)
+}
+
 // runRowsSpec carries an ALREADY-EFFECTIVE definition (coupled to its exact
 // snapshot bytes via runDefinition) plus the pipeline/project metadata needed to
 // materialise a run's rows inside a caller-owned transaction. No override or PR
@@ -352,7 +380,7 @@ func effectiveDefFromPipeline(p domain.Pipeline) (runDefinition, error) {
 type runRowsSpec struct {
 	PipelineID    uuid.UUID     // the pipeline the run belongs to AND supersedes within
 	Def           runDefinition // effective definition + its exact snapshot bytes
-	ProjectNotifs []byte        // project-level notifications for inheritance (nil ok)
+	ProjectNotifs []byte        // project-level notifications, inherited into the snapshot (nil ok)
 	Cause         string
 	CauseDetail   json.RawMessage
 	Revisions     json.RawMessage
@@ -371,7 +399,11 @@ func (s *Store) insertRunRowsTx(ctx context.Context, tx pgx.Tx, q *db.Queries, i
 	if err != nil {
 		return RunCreated{}, fmt.Errorf("store: create run: counter: %w", err)
 	}
-	def := in.Def.pipeline
+	runDef, err := withInheritedNotifications(in.Def, in.ProjectNotifs)
+	if err != nil {
+		return RunCreated{}, err
+	}
+	def := runDef.pipeline
 
 	// has_services / service_names are both computed from the SAME def
 	// we just decoded — not re-read inside the SQL — so an ApplyProject
@@ -389,11 +421,11 @@ func (s *Store) insertRunRowsTx(ctx context.Context, tx pgx.Tx, q *db.Queries, i
 		HasServices:  len(def.Services) > 0,
 		ServiceNames: serviceNames(def),
 		Ref:          capRef(in.Ref),
-		// Snapshot the effective definition (#97): gate->env resolution at approve /
-		// cascade time reads THIS, not the since-drifted pipelines.definition. Same
-		// bytes we just decoded into `def`, so the snapshot can't disagree with the
-		// stages/jobs we materialise.
-		Definition: in.Def.bytes,
+		// Snapshot the effective definition (#97): dispatch and the gate->env
+		// resolution at approve / cascade time read THIS, not the since-drifted
+		// pipelines.definition. Same bytes as `def`, so the snapshot can't disagree
+		// with the stages/jobs we materialise.
+		Definition: runDef.bytes,
 	})
 	if err != nil {
 		return RunCreated{}, fmt.Errorf("store: insert run: %w", err)
@@ -569,21 +601,6 @@ func (s *Store) insertRunRowsTx(ctx context.Context, tx pgx.Tx, q *db.Queries, i
 		}
 	}
 
-	// Effective notification list combines pipeline + project:
-	//   pipeline silent (nil)         → inherit from project
-	//   pipeline explicit, non-empty  → use pipeline (project ignored)
-	//   pipeline explicit, empty ([]) → use pipeline (opt-out; project ignored)
-	// The store-side JSON round-trip preserves nil vs empty on the
-	// pipeline side (parser pre-allocates `[]` when the YAML key is
-	// present, leaves nil when absent) so this check is reliable.
-	effectiveNotifications := def.Notifications
-	if effectiveNotifications == nil && len(in.ProjectNotifs) > 0 {
-		var projectNs []domain.Notification
-		if err := json.Unmarshal(in.ProjectNotifs, &projectNs); err != nil {
-			return RunCreated{}, fmt.Errorf("store: decode project notifications: %w", err)
-		}
-		effectiveNotifications = projectNs
-	}
 	// Synth stage for notifications. Appended after the user's
 	// stages so it runs after everything else finishes. Each entry
 	// becomes one job_run keyed by its index — the scheduler reads
@@ -592,7 +609,7 @@ func (s *Store) insertRunRowsTx(ctx context.Context, tx pgx.Tx, q *db.Queries, i
 	// trigger decides whether to actually run the job based on
 	// user stages' aggregate outcome. Zero entries → no synth
 	// stage, keeping the hot path free of extra work.
-	if err := synthesizeNotificationStage(ctx, q, runRow.ID, len(def.Stages), effectiveNotifications, &result); err != nil {
+	if err := synthesizeNotificationStage(ctx, q, runRow.ID, len(def.Stages), def.Notifications, &result); err != nil {
 		return RunCreated{}, err
 	}
 

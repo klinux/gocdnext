@@ -241,27 +241,38 @@ func (s *Scheduler) dispatchRun(ctx context.Context, runID uuid.UUID) {
 		return o, nil
 	}
 
+	// Decoded once per tick for every job below. An undecodable definition fails
+	// them like a missing job does: the snapshot never changes, so retrying would
+	// only repeat the same error on every tick.
+	def, defErr := decodeRunDefinition(run)
+
 	dispatched := 0
 	for _, job := range jobs {
+		jobDef, jobErr := domain.Job{}, defErr
+		if jobErr == nil {
+			jobDef, jobErr = jobDefinition(def, run.ProjectNotifications, job.Name)
+		}
+		if jobErr != nil {
+			s.failJobWithError(ctx, job, fmt.Sprintf("definition: %v", jobErr))
+			continue
+		}
+
 		// Synth notification jobs: evaluate the `on:` trigger
 		// against the user-stage outcome. Non-matching entries
 		// get skipped in-place (not canceled — skipped means "not
 		// attempted by design") so the notifications stage can
-		// close once the last dispatch or skip lands. Spec can
-		// come from the pipeline YAML OR inherited from the
-		// project — resolveNotificationSpec checks both.
+		// close once the last dispatch or skip lands. ok is already
+		// guaranteed by the jobDefinition lookup above.
 		if idx, isNotif := domain.NotificationIndexFromName(job.Name); isNotif {
-			notif, ok := resolveNotificationSpec(run, idx)
-			if !ok {
-				s.log.Warn("scheduler: notification spec missing", "run_id", runID, "idx", idx)
-				continue
-			}
+			notif, _ := effectiveNotificationAtIndex(def.Notifications, run.ProjectNotifications, idx)
 			o, err := userOutcomeFor()
 			if err != nil {
 				s.log.Warn("scheduler: user outcome lookup", "run_id", runID, "err", err)
 				continue
 			}
-			if !store.NotificationTriggerMatches(notif.On, o) {
+			if !notificationDue(notif.On, o, job.Attempt) {
+				s.log.Info("scheduler: notification not due, skipping",
+					"run_id", runID, "job_id", job.ID, "on", notif.On, "finished_ago", o.FinishedAgo)
 				if _, _, err := s.store.SkipJob(ctx, job.ID); err != nil {
 					s.log.Warn("scheduler: skip notification", "job_id", job.ID, "err", err)
 				}
@@ -345,7 +356,7 @@ func (s *Scheduler) dispatchRun(ctx context.Context, runID uuid.UUID) {
 		// waiting for an idle agent it doesn't need. Falls through to the plugin/agent
 		// path only when no target is registered (or the deployer isn't wired).
 		if s.native != nil && !job.DeployRollback {
-			if jobDef, derr := jobDefFromDefinition(run.Definition, job.Name); derr == nil && jobDef.Deploy != nil {
+			if jobDef.Deploy != nil {
 				if s.tryNativeDeploy(ctx, run, job, jobDef, &hold) {
 					continue
 				}
@@ -353,33 +364,28 @@ func (s *Scheduler) dispatchRun(ctx context.Context, runID uuid.UUID) {
 			}
 		}
 
-		requiredTags, tagsErr := JobTagsFromDefinition(run.Definition, job.Name)
-		if tagsErr != nil {
-			s.log.Warn("scheduler: read job tags", "job_id", job.ID, "err", tagsErr)
-			continue
-		}
-		agentID, ok := s.sessions.FindIdleWithTags(requiredTags)
+		agentID, ok := s.sessions.FindIdleWithTags(jobDef.Tags)
 		if !ok {
 			s.log.Info("scheduler: no matching idle agent, leaving queued",
 				"run_id", runID, "job_id", job.ID, "job_name", job.Name,
-				"required_tags", requiredTags)
+				"required_tags", jobDef.Tags)
 			// Other jobs might have different tag requirements — keep trying.
 			continue
 		}
 
-		secretValues, secretErr := s.resolveJobSecrets(ctx, run, job.Name)
+		secretValues, secretErr := s.resolveJobSecrets(ctx, run, jobDef)
 		if secretErr != nil {
 			s.failJobWithError(ctx, job, fmt.Sprintf("secrets: %v", secretErr))
 			continue
 		}
 
-		downloads, depErr := s.resolveArtifactDeps(ctx, run, job.Name)
+		downloads, depErr := s.resolveArtifactDeps(ctx, run, jobDef)
 		if depErr != nil {
 			s.failJobWithError(ctx, job, fmt.Sprintf("artifact deps: %v", depErr))
 			continue
 		}
 
-		profile, profErr := s.resolveProfile(ctx, run, job.Name)
+		profile, profErr := s.resolveProfile(ctx, run, jobDef)
 		if profErr != nil {
 			s.failJobWithError(ctx, job, fmt.Sprintf("runner profile: %v", profErr))
 			continue

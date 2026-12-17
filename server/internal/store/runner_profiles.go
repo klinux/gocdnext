@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -480,6 +481,19 @@ type ResolvedProfile struct {
 // profile is PR-author-selectable, so without this a PR could read a PR-closed
 // global via a profile template (bypassing the job-level secrets: gate).
 func (s *Store) ResolveProfileByName(ctx context.Context, cipher *crypto.Cipher, name string, pullRequest bool) (ResolvedProfile, error) {
+	return s.resolveProfile(ctx, cipher, name, pullRequest, false)
+}
+
+// ResolveProfileForPRHead is ResolveProfileByName for a run whose jobs were
+// written in a pull request. Whoever opened it picks both the profile and the
+// script that reads its env, and a secret typed straight into a profile has no
+// "Expose to pull requests" switch, so a profile holding one is refused: every
+// secret must be a {{secret:NAME}} reference to an exposed global.
+func (s *Store) ResolveProfileForPRHead(ctx context.Context, cipher *crypto.Cipher, name string) (ResolvedProfile, error) {
+	return s.resolveProfile(ctx, cipher, name, true, true)
+}
+
+func (s *Store) resolveProfile(ctx context.Context, cipher *crypto.Cipher, name string, pullRequest, refuseLiterals bool) (ResolvedProfile, error) {
 	row, err := s.q.GetRunnerProfileByName(ctx, name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ResolvedProfile{}, ErrRunnerProfileNotFound
@@ -495,6 +509,12 @@ func (s *Store) ResolveProfileByName(ctx context.Context, cipher *crypto.Cipher,
 	secrets, err := decodeProfileSecrets(cipher, row.Secrets)
 	if err != nil {
 		return ResolvedProfile{}, fmt.Errorf("store: decrypt profile secrets %q: %w", name, err)
+	}
+
+	if refuseLiterals {
+		if keys := literalProfileSecrets(secrets); len(keys) > 0 {
+			return ResolvedProfile{}, fmt.Errorf("store: profile %q holds secrets with literal values (%s), which a run configured by a pull request cannot use — move each one to a global secret exposed to pull requests and reference it as {{secret:NAME}}, or use a profile without them", name, strings.Join(keys, ", "))
+		}
 	}
 
 	if err := s.expandProfileSecretTemplates(ctx, cipher, name, secrets, pullRequest); err != nil {
@@ -545,6 +565,21 @@ func (s *Store) ResolveProfileByName(ctx context.Context, cipher *crypto.Cipher,
 // match to that alphabet — a stray `{{secret:foo bar}}` falls
 // through as a literal and never silently swallows operator typos.
 var profileSecretTemplate = regexp.MustCompile(`\{\{\s*secret:([A-Z_][A-Z0-9_]*)\s*\}\}`)
+
+// literalProfileSecrets returns, sorted, the keys of the secrets that hold
+// anything besides {{secret:NAME}} references. Text around a reference counts:
+// "user:{{secret:PW}}" may carry a credential of its own, and nothing marks it as
+// safe. A malformed reference is literal text too.
+func literalProfileSecrets(secrets map[string]string) []string {
+	var keys []string
+	for k, v := range secrets {
+		if strings.TrimSpace(profileSecretTemplate.ReplaceAllLiteralString(v, "")) != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
 
 // expandProfileSecretTemplates walks the decrypted secrets map and
 // replaces every `{{secret:NAME}}` reference with the matching

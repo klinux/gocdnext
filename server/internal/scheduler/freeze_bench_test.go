@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/gocdnext/gocdnext/server/internal/store"
 	"github.com/gocdnext/gocdnext/server/pkg/domain"
 )
 
@@ -62,7 +63,7 @@ func BenchmarkFreezeEnvLookup_IndexOnce(b *testing.B) {
 }
 
 // BenchmarkFreezeEnvLookup_DecodePerJob is the shape this code had first, and
-// the one any future contributor will reach for: jobDefFromDefinition per
+// the one any future contributor will reach for: decode and look up per
 // candidate. It unmarshals the WHOLE pipeline every call, so the cost is
 // quadratic in pipeline width — on the dispatch hot path, every tick.
 //
@@ -77,7 +78,11 @@ func BenchmarkFreezeEnvLookup_DecodePerJob(b *testing.B) {
 	for range b.N {
 		var found int
 		for _, n := range names {
-			jobDef, err := jobDefFromDefinition(def, n)
+			decoded, err := decodeRunDefinition(store.RunForDispatch{Definition: def})
+			if err != nil {
+				b.Fatal(err)
+			}
+			jobDef, err := jobDefinition(decoded, nil, n)
 			if err != nil {
 				b.Fatal(err)
 			}
