@@ -472,20 +472,31 @@ func TestDispatchRun_StaleNotificationIsSkipped(t *testing.T) {
 	}
 }
 
-// Anyone who can push a PR branch chooses the script and the profile, so a PR-head
-// run only gets profile secrets that were explicitly exposed to pull requests.
-func TestDispatchRun_PRHeadProfileSecrets(t *testing.T) {
+// A pull request's code runs in the job, whether the PR's own config or the base
+// branch's wrote it, so a PR run only gets profile secrets that were explicitly
+// exposed to pull requests.
+func TestDispatchRun_PRProfileSecrets(t *testing.T) {
 	const literal = "literal-profile-secret"
 	tests := []struct {
 		name, profile, value string
-		prHead, dispatched   bool
+		trigger              string // "head", "base" (pull_request cause) or another cause
+		dispatched           bool
 	}{
-		{"literal in the named profile", "ci-pool", literal, true, false},
-		{"literal in the default profile", "default", literal, true, false},
-		{"literal around a template", "ci-pool", literal + "{{secret:OPEN}}", true, false},
-		{"template not exposed", "ci-pool", "{{secret:CLOSED}}", true, false},
-		{"template exposed", "ci-pool", "{{secret:OPEN}}", true, true},
-		{"trusted run keeps the literal", "ci-pool", literal, false, true},
+		{"head: literal in the named profile", "ci-pool", literal, "head", false},
+		{"head: literal in the default profile", "default", literal, "head", false},
+		{"head: template exposed", "ci-pool", "{{secret:OPEN}}", "head", true},
+		{"base: literal in the named profile", "ci-pool", literal, "base", false},
+		{"base: literal in the default profile", "default", literal, "base", false},
+		{"base: literal around a template", "ci-pool", literal + "{{secret:OPEN}}", "base", false},
+		{"base: two templates", "ci-pool", "{{secret:OPEN}}{{secret:OPEN}}", "base", false},
+		{"base: malformed template", "ci-pool", "{{secret:open}}", "base", false},
+		{"base: template not exposed", "ci-pool", "{{secret:CLOSED}}", "base", false},
+		{"base: template exposed", "ci-pool", "{{secret:OPEN}}", "base", true},
+		{"base: exposed in the default profile", "default", "{{secret:OPEN}}", "base", true},
+		{"base: empty value", "ci-pool", "", "base", true},
+		{"push keeps the literal", "ci-pool", literal, "webhook", true},
+		{"merge queue keeps the literal", "default", literal, "merge_group", true},
+		{"push keeps a mixed value", "ci-pool", literal + "{{secret:CLOSED}}", "webhook", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -507,11 +518,18 @@ func TestDispatchRun_PRHeadProfileSecrets(t *testing.T) {
 				job.Profile = tt.profile
 			}
 			var run store.RunCreated
-			if tt.prHead {
+			if tt.trigger == "head" {
 				run = e.prHeadRun(snapPipeline(job))
 			} else {
 				e.apply(snapPipeline(job))
 				run = e.run("rev1")
+				cause := tt.trigger
+				if cause == "base" {
+					cause = "pull_request"
+				}
+				if _, err := e.pool.Exec(e.ctx, `UPDATE runs SET cause=$2 WHERE id=$1`, run.RunID, cause); err != nil {
+					t.Fatalf("cause: %v", err)
+				}
 			}
 			a := e.dispatch(run.RunID)
 			status, jobErr := e.jobState(run.JobRuns[0].ID)
@@ -519,6 +537,10 @@ func TestDispatchRun_PRHeadProfileSecrets(t *testing.T) {
 				t.Fatalf("dispatched = %v, want %v (%q %q)", a != nil, tt.dispatched, status, jobErr)
 			}
 			if tt.dispatched {
+				want := strings.NewReplacer("{{secret:OPEN}}", "global-OPEN", "{{secret:CLOSED}}", "global-CLOSED").Replace(tt.value)
+				if got := a.GetEnv()["TOKEN"]; got != want {
+					t.Fatalf("TOKEN = %q, want %q", got, want)
+				}
 				return
 			}
 			if status != "failed" || !strings.Contains(jobErr, tt.profile) {

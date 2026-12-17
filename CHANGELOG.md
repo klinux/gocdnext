@@ -46,11 +46,13 @@ before upgrading.
 
 ### Security
 
-- **Pull requests running their own config can't use a runner profile that holds
-  literal secrets.** The job fails, naming the profile and the keys. This includes the
-  `default` profile, so check it before upgrading if you use "Pull request config":
-  move each value to a global secret exposed to pull requests and reference it as
-  `{{secret:NAME}}`.
+- **Pull requests can't use a runner profile that holds literal secrets.** On every
+  `pull_request` run, with the PR's own config or the base branch's, each secret of
+  the profile must be one whole `{{secret:NAME}}` reference to a global secret exposed
+  to pull requests. Otherwise the job fails, naming the profile and the keys. This
+  includes the `default` profile. Other runs are unchanged. **PR builds that rely on
+  such values will break**: before upgrading, list them with the command in "Runner
+  profiles on pull requests" and migrate them.
 
 ## v0.133.0 — 2026-12-16
 
