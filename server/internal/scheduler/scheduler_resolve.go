@@ -63,20 +63,11 @@ func (s *Scheduler) resolveProfile(ctx context.Context, run store.RunForDispatch
 	// Missing `default` → empty resolved profile, same as before
 	// this fallback existed. The strict path (declared profile not
 	// found) still fails the dispatch.
-	// A pull_request run must not read PR-closed global secrets via a profile's
-	// {{secret:NAME}} templates (the profile is PR-author-selectable), so thread
-	// the PR flag into profile resolution — same gate as job-declared secrets. A
-	// PR-head run also wrote the script that reads that env, so it gets the
-	// stricter resolution that refuses literal profile secrets, `default` included.
+	// A pull_request run only gets profile secrets exposed to pull requests, from
+	// `default` too — same gate as job-declared secrets.
 	isPR := run.Cause == string(domain.CausePullRequest)
-	resolve := func(name string) (store.ResolvedProfile, error) {
-		if run.IsPRHead() {
-			return s.store.ResolveProfileForPRHead(ctx, s.cipher, name)
-		}
-		return s.store.ResolveProfileByName(ctx, s.cipher, name, isPR)
-	}
 	if jobDef.Profile == "" {
-		resolved, err := resolve(store.DefaultRunnerProfileName)
+		resolved, err := s.store.ResolveProfileByName(ctx, s.cipher, store.DefaultRunnerProfileName, isPR)
 		if err != nil {
 			if errors.Is(err, store.ErrRunnerProfileNotFound) {
 				return store.ResolvedProfile{}, nil
@@ -85,7 +76,7 @@ func (s *Scheduler) resolveProfile(ctx context.Context, run store.RunForDispatch
 		}
 		return resolved, nil
 	}
-	resolved, err := resolve(jobDef.Profile)
+	resolved, err := s.store.ResolveProfileByName(ctx, s.cipher, jobDef.Profile, isPR)
 	if err != nil {
 		return store.ResolvedProfile{}, fmt.Errorf("profile %q: %w", jobDef.Profile, err)
 	}

@@ -475,25 +475,13 @@ type ResolvedProfile struct {
 // Returns ErrRunnerProfileNotFound for unknown names — the
 // scheduler turns that into "skip this dispatch, leave the run
 // queued so an admin sees the misconfiguration".
-// pullRequest gates `{{secret:NAME}}` global interpolation: on a pull_request-
-// caused run, a referenced global that isn't PR-exposed (expose_on_pr=false) must
-// fail the dispatch closed rather than be interpolated into the profile env — a
-// profile is PR-author-selectable, so without this a PR could read a PR-closed
-// global via a profile template (bypassing the job-level secrets: gate).
+//
+// pullRequest is for runs a pull request caused, on its own config or the base
+// branch's: either way its code runs with the profile env. Every secret must then
+// be one whole `{{secret:NAME}}` reference to a global with expose_on_pr. Anything
+// else fails the dispatch closed: a closed global would bypass the job-level
+// secrets: gate, and a literal value has no "Expose to pull requests" switch.
 func (s *Store) ResolveProfileByName(ctx context.Context, cipher *crypto.Cipher, name string, pullRequest bool) (ResolvedProfile, error) {
-	return s.resolveProfile(ctx, cipher, name, pullRequest, false)
-}
-
-// ResolveProfileForPRHead is ResolveProfileByName for a run whose jobs were
-// written in a pull request. Whoever opened it picks both the profile and the
-// script that reads its env, and a secret typed straight into a profile has no
-// "Expose to pull requests" switch, so a profile holding one is refused: every
-// secret must be a {{secret:NAME}} reference to an exposed global.
-func (s *Store) ResolveProfileForPRHead(ctx context.Context, cipher *crypto.Cipher, name string) (ResolvedProfile, error) {
-	return s.resolveProfile(ctx, cipher, name, true, true)
-}
-
-func (s *Store) resolveProfile(ctx context.Context, cipher *crypto.Cipher, name string, pullRequest, refuseLiterals bool) (ResolvedProfile, error) {
 	row, err := s.q.GetRunnerProfileByName(ctx, name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ResolvedProfile{}, ErrRunnerProfileNotFound
@@ -511,9 +499,9 @@ func (s *Store) resolveProfile(ctx context.Context, cipher *crypto.Cipher, name 
 		return ResolvedProfile{}, fmt.Errorf("store: decrypt profile secrets %q: %w", name, err)
 	}
 
-	if refuseLiterals {
+	if pullRequest {
 		if keys := literalProfileSecrets(secrets); len(keys) > 0 {
-			return ResolvedProfile{}, fmt.Errorf("store: profile %q holds secrets with literal values (%s), which a run configured by a pull request cannot use — move each one to a global secret exposed to pull requests and reference it as {{secret:NAME}}, or use a profile without them", name, strings.Join(keys, ", "))
+			return ResolvedProfile{}, fmt.Errorf("store: profile %q holds secrets that are not a single {{secret:NAME}} reference (%s), which pull_request runs cannot use — move each value to a global secret exposed to pull requests and reference it, or use a profile without them", name, strings.Join(keys, ", "))
 		}
 	}
 
@@ -566,14 +554,26 @@ func (s *Store) resolveProfile(ctx context.Context, cipher *crypto.Cipher, name 
 // through as a literal and never silently swallows operator typos.
 var profileSecretTemplate = regexp.MustCompile(`\{\{\s*secret:([A-Z_][A-Z0-9_]*)\s*\}\}`)
 
-// literalProfileSecrets returns, sorted, the keys of the secrets that hold
-// anything besides {{secret:NAME}} references. Text around a reference counts:
-// "user:{{secret:PW}}" may carry a credential of its own, and nothing marks it as
-// safe. A malformed reference is literal text too.
+// wholeSecretRef returns the global a profile secret points to when its value is
+// exactly one {{secret:NAME}} reference. ProfileSecretRefs (what the admin API
+// lists) and the pull request gate share it, so a key missing from the first is
+// one the second refuses.
+func wholeSecretRef(value string) (name string, ok bool) {
+	m := profileSecretTemplate.FindStringSubmatch(value)
+	if m == nil || m[0] != value {
+		return "", false
+	}
+	return m[1], true
+}
+
+// literalProfileSecrets returns, sorted, the keys whose value is not one whole
+// reference. Text around a reference counts: "user:{{secret:PW}}" may carry a
+// credential of its own, and nothing marks it as safe. An empty value has nothing
+// to protect.
 func literalProfileSecrets(secrets map[string]string) []string {
 	var keys []string
 	for k, v := range secrets {
-		if strings.TrimSpace(profileSecretTemplate.ReplaceAllLiteralString(v, "")) != "" {
+		if _, ok := wholeSecretRef(v); !ok && v != "" {
 			keys = append(keys, k)
 		}
 	}
@@ -693,19 +693,9 @@ func (s *Store) ProfileSecretRefs(ctx context.Context, cipher *crypto.Cipher, pr
 	}
 	out := map[string]string{}
 	for k, v := range secrets {
-		matches := profileSecretTemplate.FindAllStringSubmatchIndex(v, -1)
-		if len(matches) != 1 {
-			continue
+		if name, ok := wholeSecretRef(v); ok {
+			out[k] = name
 		}
-		// Single match must span the whole value — otherwise the
-		// operator mixed literal text with a template, which we
-		// honour at dispatch but don't show as a clean ref.
-		m := matches[0]
-		if m[0] != 0 || m[1] != len(v) {
-			continue
-		}
-		nameStart, nameEnd := m[2], m[3]
-		out[k] = v[nameStart:nameEnd]
 	}
 	return out, nil
 }

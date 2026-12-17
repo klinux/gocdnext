@@ -45,6 +45,15 @@ secrets (`GOCDNEXT_SECRET_KEY`). The UI never echoes the values back
 once saved — the row shows `••••••• (stored)` and you click
 **Replace** to overwrite.
 
+:::caution[Pull request builds]
+Values pasted as above fail every `pull_request` job that uses the profile, see
+[Runner profiles on pull requests](/gocdnext/docs/concepts/secrets/#runner-profiles-on-pull-requests).
+For PR builds, reference global secrets (next section) and expose them to pull
+requests. A PR's code can then read that key, and one that writes the cache lets a PR
+change layers other builds reuse: give PR jobs their own profile, with its own key and
+prefix, or none.
+:::
+
 ### Reference a global secret instead of pasting the value
 
 Each secret row has a 🔗 button that opens a picker listing every
@@ -56,8 +65,8 @@ every profile that references it. Rows stored as a clean reference
 render in the editor as a chip `→ globals.NAME` instead of the
 masked placeholder.
 
-Mixed values work too (`prefix-{{secret:DB_PASSWORD}}-suffix` is
-honoured at dispatch) — only the chip rendering is skipped because
+Mixed values work too, except on pull request runs
+(`prefix-{{secret:DB_PASSWORD}}-suffix` is honoured at dispatch) — only the chip rendering is skipped because
 the row carries literal text alongside the template.
 
 Failure mode is fail-closed: if the referenced global is deleted,

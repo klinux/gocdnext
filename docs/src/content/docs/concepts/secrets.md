@@ -127,27 +127,48 @@ the base branch's config are unaffected.
 Make sure no cloud policy matches it with a wildcard such as
 `project:{slug}:*`.
 
-:::caution[Literal secrets in runner profiles]
-A value typed straight into a runner profile's own `secrets:` section has no
-"Expose to pull requests" switch, and the PR's author chooses both the profile and
-the script that reads it. A run that uses the PR's own config therefore **fails**
-any job whose profile holds one, including the `default` profile that applies to
-jobs naming none. The error lists the keys, never the values. Text around a
-reference counts as literal: `user:{{secret:PW}}` is refused too.
+### Runner profiles on pull requests
 
-Before enabling PR config, replace those values with a named secret, either way:
+A value typed straight into a runner profile's `secrets:` section has no "Expose to
+pull requests" switch, and the code of a PR can read the job's environment whichever
+config the run uses. So on **every** `pull_request` run, each secret of the profile
+must be one whole `{{secret:NAME}}` reference to a **global** secret with "Expose to
+pull requests" on. Otherwise the job **fails**. This includes the `default` profile,
+which applies to jobs that name none.
 
-- move it to a **global** secret and reference it from the profile with
-  `{{secret:NAME}}`, as the whole value. PR runs can use the profile only if that
-  secret has "Expose to pull requests" **on**. Profile templates resolve
-  **global** secrets only, so a project secret here won't resolve; or
-- remove it from the profile and declare a project or global secret
-  directly in the job's `secrets:` list.
+Text around a reference is refused too (`user:{{secret:PW}}`). The error lists the
+keys, never the values. Other runs, the merge queue included, can keep using literal
+and mixed values.
 
-PR runs on the **base branch's** config still receive literal profile secrets. The
-base branch wrote their jobs, but those jobs usually build and test the PR's code,
-which can read its own environment.
-:::
+To fix a profile, for each key:
+
+- move the value to a global secret, reference it as `{{secret:NAME}}`, and expose it
+  only if PR builds need it **and** the PR's author may read it; or
+- if only some jobs need it, remove it from the profile and declare it in those jobs'
+  `secrets:` list. Add it to PR jobs only if it is exposed; or
+- move it to a separate profile that PR jobs don't use.
+
+#### Find the profiles to change
+
+With an admin token, list the keys PR runs would be refused. Nothing here returns a
+secret value:
+
+```bash
+curl -fsS -H "Authorization: Bearer $GOCDNEXT_TOKEN" \
+  "$GOCDNEXT_SERVER_URL/api/v1/admin/runner-profiles" |
+  jq -r '.profiles[] | .name as $p | (.secret_refs // {}) as $refs
+    | (.secret_keys // [])[] | select($refs[.] == null) | "\($p)\t\(.)"'
+```
+
+Then check that every global the remaining keys reference is exposed. This lists
+the references themselves, to compare with *Admin → Secrets*:
+
+```bash
+curl -fsS -H "Authorization: Bearer $GOCDNEXT_TOKEN" \
+  "$GOCDNEXT_SERVER_URL/api/v1/admin/runner-profiles" |
+  jq -r '.profiles[] | .name as $p | (.secret_refs // {}) | to_entries[]
+    | "\($p)\t\(.key)\t\(.value)"'
+```
 
 ## Storage backends
 
