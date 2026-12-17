@@ -530,3 +530,23 @@ func TestGitHubApp_MergeGroupApplessSignatureBindsToMatchedApp(t *testing.T) {
 		t.Fatalf("runs = %d, want no fan-out for wrong authenticated App", n)
 	}
 }
+
+func TestGitHubApp_RerunOfRunDerivedFromPullRequestIgnored(t *testing.T) {
+	pool := dbtest.SetupPool(t)
+	s := store.New(pool)
+	srv := newAppServer(t, s)
+	runID := seedRerunnableRun(t, pool, s, true)
+	if _, err := pool.Exec(context.Background(), `UPDATE modifications SET from_pull_request = true`); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+
+	body := checkRunBody("rerequested", runID.String(), testCheckID, testAppID, testInstID)
+	resp := postApp(t, srv, "check_run", "d-derived", body, signBody(body))
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", resp.StatusCode)
+	}
+	if n := runCount(t, pool, "app-rerun"); n != 1 {
+		t.Errorf("run count = %d, want 1", n)
+	}
+}

@@ -257,8 +257,9 @@ func (h *Handler) handleCheckRerun(w http.ResponseWriter, r *http.Request, body 
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(rerr, store.ErrRunNotFound),
 		errors.Is(rerr, store.ErrNoModificationForPipeline),
-		errors.Is(rerr, store.ErrRunRevisionsMissing):
-		// Not rerunnable (deleted run / pruned revision). Drop (204).
+		errors.Is(rerr, store.ErrRunRevisionsMissing),
+		errors.Is(rerr, store.ErrRerunDerivedFromPR):
+		// Not rerunnable (deleted run / pruned revision / came from a PR). Drop (204).
 		rec.status = store.WebhookStatusIgnored
 		h.log.Info("github app re-run: not rerunnable", "delivery", delivery, "run_id", runID, "err", rerr)
 		w.WriteHeader(http.StatusNoContent)

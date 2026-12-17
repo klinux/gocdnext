@@ -93,6 +93,9 @@ type RunForDispatch struct {
 	// empty / malformed JSON silently produces no PR vars (manual,
 	// poll, push triggers all hit this path).
 	CauseDetail json.RawMessage
+	// DerivedFromPullRequest: the run descends from a pull request but has another
+	// cause, so the pull request restrictions would not apply. It must not execute.
+	DerivedFromPullRequest bool
 }
 
 // IsPRHead reports whether this run executes the definition from a pull
@@ -438,6 +441,8 @@ func (s *Store) GetRunForDispatch(ctx context.Context, runID uuid.UUID) (RunForD
 		ProjectNotifications: row.ProjectNotifications,
 		Cause:                row.Cause,
 		CauseDetail:          row.CauseDetail,
+
+		DerivedFromPullRequest: row.DerivedFromPullRequest,
 	}, nil
 }
 

@@ -374,6 +374,8 @@ func (h *Handler) RollbackEnvironment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "can only roll back to a successful deploy", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrRollbackRunGone):
 		http.Error(w, "the target deploy's run was garbage-collected; cannot roll back to it", http.StatusUnprocessableEntity)
+	case errors.Is(err, store.ErrRerunDerivedFromPR):
+		http.Error(w, "the target deploy came from a pull request; cannot roll back to it", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrEnvironmentFrozen):
 		// A rollback is a deploy, so the change-freeze refuses it like any other
 		// (#202). 409, not 403: nothing is wrong with the caller's permissions —
@@ -439,6 +441,8 @@ func (h *Handler) RedeployCurrentEnvironment(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "environment has no current deploy to redeploy", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrRollbackRunGone):
 		http.Error(w, "the current deploy's run was garbage-collected; cannot redeploy it", http.StatusUnprocessableEntity)
+	case errors.Is(err, store.ErrRerunDerivedFromPR):
+		http.Error(w, "the current deploy came from a pull request; cannot redeploy it", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrEnvironmentFrozen):
 		http.Error(w, "this environment is frozen — lift the freeze before redeploying", http.StatusConflict)
 	case errors.Is(err, store.ErrJobRunActive):

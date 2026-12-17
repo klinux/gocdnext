@@ -849,6 +849,7 @@ type Querier interface {
 	// pipeline + revisions without pulling the whole detail query. cause +
 	// cause_detail let RerunRun reproduce the original run's CI-var context
 	// (CI_TAG_NAME, CI_CAUSE, PR metadata) instead of demoting it to manual.
+	// derived_from_pull_request: see GetRunForDispatch.
 	GetRunForAction(ctx context.Context, id pgtype.UUID) (GetRunForActionRow, error)
 	// definition is the run's OWN snapshot (migration 00067): what a run executes is
 	// fixed when it is created, whatever is applied to the pipeline afterwards. Only
@@ -863,6 +864,9 @@ type Querier interface {
 	// Adding the columns here costs one extra row width on a hot path
 	// query that already loads the JSONB definition — negligible vs.
 	// the round trip we'd otherwise need to fetch them separately.
+	//
+	// derived_from_pull_request: the run descends from a pull request under a cause that
+	// carries none of its restrictions. Runs with cause 'pull_request' are not included.
 	GetRunForDispatch(ctx context.Context, id pgtype.UUID) (GetRunForDispatchRow, error)
 	GetRunProgress(ctx context.Context, runID pgtype.UUID) (GetRunProgressRow, error)
 	// Current service_generation of a run (#97). Read INSIDE the completion tx by

@@ -3,7 +3,9 @@
 -- pipeline + revisions without pulling the whole detail query. cause +
 -- cause_detail let RerunRun reproduce the original run's CI-var context
 -- (CI_TAG_NAME, CI_CAUSE, PR metadata) instead of demoting it to manual.
-SELECT id, pipeline_id, status, revisions, cause, cause_detail
+-- derived_from_pull_request: see GetRunForDispatch.
+SELECT id, pipeline_id, status, revisions, cause, cause_detail,
+       (cause <> 'pull_request' AND run_from_pull_request(id))::boolean AS derived_from_pull_request
 FROM runs
 WHERE id = $1;
 

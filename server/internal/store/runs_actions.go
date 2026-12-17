@@ -31,6 +31,9 @@ var (
 	// dispatch as a task-less job and "pass" without the allow-list/quorum/marker.
 	// Re-arm a gate through the normal approve/reject path, not rerun.
 	ErrCannotRerunGate = errors.New("store: cannot rerun an approval gate")
+	// ErrRerunDerivedFromPR refuses to rerun, in full or job by job, a run that
+	// descends from a pull request under another cause. It would execute as trusted.
+	ErrRerunDerivedFromPR = errors.New("store: run descends from a pull request and cannot be rerun")
 	// ErrSnapshotStale is returned by snapshot-CAS write paths
 	// (currently WriteTestResults) when the row's current
 	// (agent_id, attempt) no longer matches what the caller
@@ -587,6 +590,9 @@ func (s *Store) rerunRun(ctx context.Context, in RerunRunInput, hooks runHooks) 
 	if row.Status == "queued" || row.Status == "running" {
 		return RunCreated{}, ErrRunActive
 	}
+	if row.DerivedFromPullRequest {
+		return RunCreated{}, ErrRerunDerivedFromPR
+	}
 
 	// #223: a full rerun of a PR-head run would re-materialise from the CURRENT
 	// base definition while still carrying the head's config_source/revision/
@@ -882,6 +888,13 @@ func (s *Store) rerunJobTx(ctx context.Context, in RerunJobInput, guard rerunGua
 	}
 	if status == "queued" || status == "running" {
 		return RerunJobResult{}, ErrJobRunActive
+	}
+	run, err := s.q.WithTx(tx).GetRunForAction(ctx, pgUUID(runID))
+	if err != nil {
+		return RerunJobResult{}, fmt.Errorf("store: rerun job: run: %w", err)
+	}
+	if run.DerivedFromPullRequest {
+		return RerunJobResult{}, ErrRerunDerivedFromPR
 	}
 
 	var attempt int32

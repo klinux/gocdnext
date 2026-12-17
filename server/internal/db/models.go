@@ -529,6 +529,7 @@ type Run struct {
 	// Set once generic terminal run effects have resolved; service cleanup is durable, GitHub is best-effort.
 	TerminalEffectsAt pgtype.Timestamptz
 	ProducedArtifact  bool
+	FromPullRequest   bool
 }
 
 type RunGatePass struct {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -13,6 +15,7 @@ import (
 	"github.com/gocdnext/gocdnext/server/internal/dbtest"
 	"github.com/gocdnext/gocdnext/server/internal/metrics"
 	"github.com/gocdnext/gocdnext/server/internal/store"
+	"github.com/gocdnext/gocdnext/server/migrations"
 	"github.com/gocdnext/gocdnext/server/pkg/domain"
 )
 
@@ -276,5 +279,150 @@ func TestCreatePRHeadRun_MarksTheModification(t *testing.T) {
 	}
 	if n := countRows(t, pool, ctx, `SELECT count(*) FROM modifications WHERE from_pull_request`); n != 1 {
 		t.Fatalf("marked modifications = %d, want 1", n)
+	}
+}
+
+func finishRun(t *testing.T, pool *pgxpool.Pool, runID uuid.UUID) (jobID uuid.UUID) {
+	t.Helper()
+	for _, q := range []string{
+		`UPDATE job_runs SET status='success', finished_at=now() WHERE run_id=$1`,
+		`UPDATE stage_runs SET status='success', finished_at=now() WHERE run_id=$1`,
+		`UPDATE runs SET status='success', finished_at=now() WHERE id=$1`,
+	} {
+		if _, err := pool.Exec(context.Background(), q, runID); err != nil {
+			t.Fatalf("finish: %v", err)
+		}
+	}
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM job_runs WHERE run_id=$1 LIMIT 1`, runID).Scan(&jobID); err != nil {
+		t.Fatalf("job: %v", err)
+	}
+	return jobID
+}
+
+// Downstream runs created before the fanout was blocked still have cause 'upstream'.
+func TestRerun_RefusesRunsDerivedFromAPullRequest(t *testing.T) {
+	for _, tt := range []struct {
+		cause   string
+		derived bool // the run is a downstream of a run with this cause
+		refused bool
+	}{
+		{"pull_request", true, true},
+		{"webhook", true, false},
+		{"pull_request", false, false},
+	} {
+		t.Run(tt.cause+map[bool]string{true: " downstream", false: " direct"}[tt.derived], func(t *testing.T) {
+			pool := dbtest.SetupPool(t)
+			s, ctx := store.New(pool), context.Background()
+			coreID, apiID, _, coreMat := seedFanoutProject(t, pool)
+			if _, err := s.InsertModification(ctx, store.Modification{
+				MaterialID: coreMat, Revision: "sha1", Branch: "main", FromPullRequest: tt.cause == "pull_request",
+			}); err != nil {
+				t.Fatalf("modification: %v", err)
+			}
+			runID, _ := greenRun(t, pool, coreID, coreMat, tt.cause, "sha1")
+			if tt.derived {
+				down, created, err := s.CreateRunFromUpstream(ctx, store.CreateRunFromUpstreamInput{
+					DownstreamPipelineID: apiID, DownstreamMaterialID: upstreamMaterial(t, pool, apiID), UpstreamRunID: runID,
+					UpstreamPipelineName: "build-core", UpstreamStageName: "test",
+				})
+				if err != nil || !created {
+					t.Fatalf("downstream: created=%v err=%v", created, err)
+				}
+				runID = down.RunID
+			}
+			jobID := finishRun(t, pool, runID)
+
+			countRuns := func() (n int) {
+				if err := pool.QueryRow(ctx, `SELECT count(*) FROM runs`).Scan(&n); err != nil {
+					t.Fatalf("count: %v", err)
+				}
+				return n
+			}
+			before := countRuns()
+			// A downstream run has no git material, so its full rerun never succeeds
+			// here: only the reason matters.
+			_, err := s.RerunRun(ctx, store.RerunRunInput{RunID: runID})
+			if got := errors.Is(err, store.ErrRerunDerivedFromPR); got != tt.refused {
+				t.Fatalf("full rerun: err = %v, want refused = %v", err, tt.refused)
+			}
+			if tt.refused && countRuns() != before {
+				t.Fatal("a refused rerun created a run")
+			}
+			if !tt.derived {
+				if err != nil {
+					t.Fatalf("full rerun: %v", err)
+				}
+				var cause string
+				if err := pool.QueryRow(ctx, `SELECT cause FROM runs ORDER BY created_at DESC LIMIT 1`).Scan(&cause); err != nil || cause != tt.cause {
+					t.Fatalf("rerun cause = %q (%v), want %q", cause, err, tt.cause)
+				}
+			}
+
+			_, err = s.RerunJob(ctx, store.RerunJobInput{JobRunID: jobID})
+			if got := errors.Is(err, store.ErrRerunDerivedFromPR); got != tt.refused || (!tt.refused && err != nil) {
+				t.Fatalf("job rerun: err = %v, want refused = %v", err, tt.refused)
+			}
+			var status, runStatus, cause string
+			if err := pool.QueryRow(ctx, `SELECT j.status, r.status, r.cause FROM job_runs j JOIN runs r ON r.id=j.run_id WHERE j.id=$1`,
+				jobID).Scan(&status, &runStatus, &cause); err != nil {
+				t.Fatalf("job: %v", err)
+			}
+			if tt.refused && (status != "success" || runStatus != "success") {
+				t.Fatalf("a refused rerun reopened the job (%s) or the run (%s)", status, runStatus)
+			}
+			if !tt.refused && status != "queued" {
+				t.Fatalf("job status = %s, want queued", status)
+			}
+			if !tt.derived && cause != tt.cause {
+				t.Fatalf("cause = %s: the run lost its pull request restrictions", cause)
+			}
+		})
+	}
+}
+
+// originBackfill returns the statement the migration runs over existing runs.
+func originBackfill(t *testing.T) string {
+	t.Helper()
+	b, err := fs.ReadFile(migrations.FS, "00099_pull_request_origin.sql")
+	if err != nil {
+		t.Fatalf("read migration: %v", err)
+	}
+	_, rest, ok := strings.Cut(string(b), "\nUPDATE runs")
+	body, _, end := strings.Cut(rest, ";")
+	if !ok || !end {
+		t.Fatal("backfill of runs not found in the migration")
+	}
+	return "UPDATE runs" + body
+}
+
+// Removing the upstream pipeline from the project deletes its runs, and with them the
+// chain that led to the pull request. The downstream must not become trusted again.
+func TestRunFromPullRequest_SurvivesRemovalOfTheUpstreamPipeline(t *testing.T) {
+	for cause, want := range map[string]bool{"pull_request": true, "webhook": false} {
+		t.Run(cause, func(t *testing.T) {
+			pool := dbtest.SetupPool(t)
+			s, ctx := store.New(pool), context.Background()
+			coreID, apiID, _, coreMat := seedFanoutProject(t, pool)
+			upID, _ := greenRun(t, pool, coreID, coreMat, cause, "sha1")
+			down, _, err := s.CreateRunFromUpstream(ctx, store.CreateRunFromUpstreamInput{
+				DownstreamPipelineID: apiID, DownstreamMaterialID: upstreamMaterial(t, pool, apiID), UpstreamRunID: upID,
+				UpstreamPipelineName: "build-core", UpstreamStageName: "test",
+			})
+			if err != nil {
+				t.Fatalf("downstream: %v", err)
+			}
+			for _, q := range []string{originBackfill(t), `DELETE FROM pipelines WHERE name='build-core'`} {
+				if _, err := pool.Exec(ctx, q); err != nil {
+					t.Fatalf("%.30s: %v", q, err)
+				}
+			}
+			run, err := s.GetRunForDispatch(ctx, down.RunID)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if run.DerivedFromPullRequest != want {
+				t.Fatalf("derived from a pull request = %v, want %v", run.DerivedFromPullRequest, want)
+			}
+		})
 	}
 }

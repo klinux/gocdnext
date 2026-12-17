@@ -53,8 +53,9 @@ before upgrading.
   that came only from a pull request. Pushes, tags, manual runs and the merge queue
   chain as before. **If you validate PRs through chained pipelines**, move
   those jobs to a pipeline with `pull_request` in its `when.event`. **Downstream runs created
-  before the upgrade are not removed**: cancel the ones you don't want, and don't
-  rerun them.
+  this way before the upgrade can't execute anymore**: their queued jobs fail, and
+  rerunning them, or rolling back to or redeploying a deploy they made, is refused.
+  Jobs already running during the upgrade are not stopped: cancel them first.
 
 - **Pull requests can't use a runner profile that holds literal secrets.** On every
   `pull_request` run, with the PR's own config or the base branch's, each secret of

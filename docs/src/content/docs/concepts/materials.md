@@ -115,6 +115,10 @@ To validate something on the PR itself, put it in a pipeline with `pull_request`
 its own `when.event`. Each suppressed run is logged by the server and
 counted in `gocdnext_fanout_suppressed_total{reason="pull_request"}`.
 
+Runs created by older versions from a pull request, under another cause, don't execute
+either: their queued jobs fail, and rerun, rollback and redeploy refuse them. Run the
+pipeline again after the change is merged.
+
 ### Multiple upstreams
 
 A pipeline can have multiple upstream materials. The run fires

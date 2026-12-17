@@ -286,11 +286,15 @@ WHERE run_id = $1
 -- Adding the columns here costs one extra row width on a hot path
 -- query that already loads the JSONB definition — negligible vs.
 -- the round trip we'd otherwise need to fetch them separately.
+--
+-- derived_from_pull_request: the run descends from a pull request under a cause that
+-- carries none of its restrictions. Runs with cause 'pull_request' are not included.
 SELECT r.id, r.pipeline_id, p.project_id, r.counter, r.status, r.revisions, r.ref,
        r.cause, r.cause_detail, r.service_generation,
        COALESCE(NULLIF(r.definition, '{}'::jsonb), p.definition) AS definition, p.config_path,
        pr.notifications AS project_notifications,
-       pr.slug AS project_slug
+       pr.slug AS project_slug,
+       (r.cause <> 'pull_request' AND run_from_pull_request(r.id))::boolean AS derived_from_pull_request
 FROM runs r
 JOIN pipelines p ON p.id = r.pipeline_id
 JOIN projects pr ON pr.id = p.project_id

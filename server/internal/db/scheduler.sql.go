@@ -146,7 +146,8 @@ SELECT r.id, r.pipeline_id, p.project_id, r.counter, r.status, r.revisions, r.re
        r.cause, r.cause_detail, r.service_generation,
        COALESCE(NULLIF(r.definition, '{}'::jsonb), p.definition) AS definition, p.config_path,
        pr.notifications AS project_notifications,
-       pr.slug AS project_slug
+       pr.slug AS project_slug,
+       (r.cause <> 'pull_request' AND run_from_pull_request(r.id))::boolean AS derived_from_pull_request
 FROM runs r
 JOIN pipelines p ON p.id = r.pipeline_id
 JOIN projects pr ON pr.id = p.project_id
@@ -155,20 +156,21 @@ LIMIT 1
 `
 
 type GetRunForDispatchRow struct {
-	ID                   pgtype.UUID
-	PipelineID           pgtype.UUID
-	ProjectID            pgtype.UUID
-	Counter              int64
-	Status               string
-	Revisions            []byte
-	Ref                  string
-	Cause                string
-	CauseDetail          []byte
-	ServiceGeneration    int64
-	Definition           []byte
-	ConfigPath           string
-	ProjectNotifications []byte
-	ProjectSlug          string
+	ID                     pgtype.UUID
+	PipelineID             pgtype.UUID
+	ProjectID              pgtype.UUID
+	Counter                int64
+	Status                 string
+	Revisions              []byte
+	Ref                    string
+	Cause                  string
+	CauseDetail            []byte
+	ServiceGeneration      int64
+	Definition             []byte
+	ConfigPath             string
+	ProjectNotifications   []byte
+	ProjectSlug            string
+	DerivedFromPullRequest bool
 }
 
 // definition is the run's OWN snapshot (migration 00067): what a run executes is
@@ -184,6 +186,9 @@ type GetRunForDispatchRow struct {
 // Adding the columns here costs one extra row width on a hot path
 // query that already loads the JSONB definition — negligible vs.
 // the round trip we'd otherwise need to fetch them separately.
+//
+// derived_from_pull_request: the run descends from a pull request under a cause that
+// carries none of its restrictions. Runs with cause 'pull_request' are not included.
 func (q *Queries) GetRunForDispatch(ctx context.Context, id pgtype.UUID) (GetRunForDispatchRow, error) {
 	row := q.db.QueryRow(ctx, getRunForDispatch, id)
 	var i GetRunForDispatchRow
@@ -202,6 +207,7 @@ func (q *Queries) GetRunForDispatch(ctx context.Context, id pgtype.UUID) (GetRun
 		&i.ConfigPath,
 		&i.ProjectNotifications,
 		&i.ProjectSlug,
+		&i.DerivedFromPullRequest,
 	)
 	return i, err
 }
