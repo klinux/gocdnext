@@ -42,6 +42,7 @@ func (h *Handler) handleMergeGroup(w http.ResponseWriter, r *http.Request, body 
 		http.Error(w, "invalid signature", http.StatusUnauthorized)
 		return
 	}
+	auth.ensureClient()
 	if auth.app == nil {
 		rec.status = store.WebhookStatusError
 		if auth.appErr != nil {
