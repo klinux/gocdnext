@@ -82,6 +82,15 @@ fired and what payload was sent.</p>
 <p><code dir="auto">on:</code> accepts <code dir="auto">success</code>, <code dir="auto">failure</code>, <code dir="auto">canceled</code>, <code dir="auto">always</code> — single
 ‘l’ on <code dir="auto">canceled</code> (the parser canonical form). The notification
 fires only when the run’s terminal status matches.</p>
+<p>A run keeps the notifications it was created with, including the ones it inherited
+from the project: editing the list later affects new runs only. A failing
+notification never changes the run’s status.</p>
+<p>If a run closes more than 24 hours after its last job, its notifications are
+skipped instead of announcing something long past. Rerunning the notification job
+sends it anyway.</p>
+<p>On a pull request, a notification gets only secrets with
+<a href="/gocdnext/docs/concepts/secrets/#pull-request-exposure">“Expose to pull requests”</a>
+on. One that needs any other secret fails without being sent.</p>
 <p>Substitution rules apply: reference a secret as <code dir="auto">${{ NAME }}</code> or the
 explicit <code dir="auto">${{ secrets.NAME }}</code> (both resolve when <code dir="auto">NAME</code> is listed in
 <code dir="auto">secrets:</code>); deeper dotted forms and function calls are rejected.
