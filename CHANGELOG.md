@@ -55,6 +55,9 @@ before upgrading.
   those jobs to a pipeline with `pull_request` in its `when.event`. **Downstream runs created
   this way before the upgrade can't execute anymore**: their queued jobs fail, and
   rerunning them, or rolling back to or redeploying a deploy they made, is refused.
+  The same applies to older runs whose origin can no longer be verified, because their
+  upstream pipeline or their material was removed. Deploy again from the branch if you
+  need one of those versions to stay available for rollback.
   Jobs already running during the upgrade are not stopped: cancel them first.
 
 - **Pull requests can't use a runner profile that holds literal secrets.** On every

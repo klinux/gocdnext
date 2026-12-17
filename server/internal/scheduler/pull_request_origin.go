@@ -6,10 +6,10 @@ import (
 	"github.com/gocdnext/gocdnext/server/internal/store"
 )
 
-const derivedFromPullRequestError = "pull request: this run descends from a pull request but does not have its restrictions, so it can't execute. Run the pipeline again after the change is merged"
+const derivedFromPullRequestError = "pull request: this run descends from a pull request, or its origin can no longer be verified, and does not have the pull request restrictions, so it can't execute. Start a new run from the branch"
 
 // refuseDerivedFromPullRequest fails every ready job of a run that descends from a
-// pull request under a trusted cause. The store no longer creates such runs; this
+// pull request, or has an unverifiable origin, under a trusted cause. The store no longer creates such runs; this
 // covers the ones that already existed, whatever put them back in the queue.
 //
 // It is called before anything with an effect: secrets, id_tokens, cluster

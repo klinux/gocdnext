@@ -116,8 +116,10 @@ its own `when.event`. Each suppressed run is logged by the server and
 counted in `gocdnext_fanout_suppressed_total{reason="pull_request"}`.
 
 Runs created by older versions from a pull request, under another cause, don't execute
-either: their queued jobs fail, and rerun, rollback and redeploy refuse them. Run the
-pipeline again after the change is merged.
+either: their queued jobs fail, and rerun, rollback and redeploy refuse them. The
+upgrade treats older runs the same way when their origin can no longer be verified, for
+example because the upstream pipeline was removed from the project. Start a new run from
+the branch instead.
 
 ### Multiple upstreams
 

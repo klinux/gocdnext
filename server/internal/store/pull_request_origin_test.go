@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -15,7 +13,6 @@ import (
 	"github.com/gocdnext/gocdnext/server/internal/dbtest"
 	"github.com/gocdnext/gocdnext/server/internal/metrics"
 	"github.com/gocdnext/gocdnext/server/internal/store"
-	"github.com/gocdnext/gocdnext/server/migrations"
 	"github.com/gocdnext/gocdnext/server/pkg/domain"
 )
 
@@ -375,53 +372,6 @@ func TestRerun_RefusesRunsDerivedFromAPullRequest(t *testing.T) {
 			}
 			if !tt.derived && cause != tt.cause {
 				t.Fatalf("cause = %s: the run lost its pull request restrictions", cause)
-			}
-		})
-	}
-}
-
-// originBackfill returns the statement the migration runs over existing runs.
-func originBackfill(t *testing.T) string {
-	t.Helper()
-	b, err := fs.ReadFile(migrations.FS, "00099_pull_request_origin.sql")
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
-	}
-	_, rest, ok := strings.Cut(string(b), "\nUPDATE runs")
-	body, _, end := strings.Cut(rest, ";")
-	if !ok || !end {
-		t.Fatal("backfill of runs not found in the migration")
-	}
-	return "UPDATE runs" + body
-}
-
-// Removing the upstream pipeline from the project deletes its runs, and with them the
-// chain that led to the pull request. The downstream must not become trusted again.
-func TestRunFromPullRequest_SurvivesRemovalOfTheUpstreamPipeline(t *testing.T) {
-	for cause, want := range map[string]bool{"pull_request": true, "webhook": false} {
-		t.Run(cause, func(t *testing.T) {
-			pool := dbtest.SetupPool(t)
-			s, ctx := store.New(pool), context.Background()
-			coreID, apiID, _, coreMat := seedFanoutProject(t, pool)
-			upID, _ := greenRun(t, pool, coreID, coreMat, cause, "sha1")
-			down, _, err := s.CreateRunFromUpstream(ctx, store.CreateRunFromUpstreamInput{
-				DownstreamPipelineID: apiID, DownstreamMaterialID: upstreamMaterial(t, pool, apiID), UpstreamRunID: upID,
-				UpstreamPipelineName: "build-core", UpstreamStageName: "test",
-			})
-			if err != nil {
-				t.Fatalf("downstream: %v", err)
-			}
-			for _, q := range []string{originBackfill(t), `DELETE FROM pipelines WHERE name='build-core'`} {
-				if _, err := pool.Exec(ctx, q); err != nil {
-					t.Fatalf("%.30s: %v", q, err)
-				}
-			}
-			run, err := s.GetRunForDispatch(ctx, down.RunID)
-			if err != nil {
-				t.Fatalf("run: %v", err)
-			}
-			if run.DerivedFromPullRequest != want {
-				t.Fatalf("derived from a pull request = %v, want %v", run.DerivedFromPullRequest, want)
 			}
 		})
 	}

@@ -461,7 +461,7 @@ func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const derivedFromPRMessage = "this run came from a pull request without its restrictions and cannot be rerun — run the pipeline again after the change is merged"
+const derivedFromPRMessage = "this run came from a pull request, or its origin can no longer be verified, and cannot be rerun — start a new run from the branch"
 
 // RerunJob handles POST /api/v1/job_runs/{id}/rerun — re-executes a
 // single terminal job inside its existing run. Returns:

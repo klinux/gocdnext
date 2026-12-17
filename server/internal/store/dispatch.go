@@ -93,8 +93,8 @@ type RunForDispatch struct {
 	// empty / malformed JSON silently produces no PR vars (manual,
 	// poll, push triggers all hit this path).
 	CauseDetail json.RawMessage
-	// DerivedFromPullRequest: the run descends from a pull request but has another
-	// cause, so the pull request restrictions would not apply. It must not execute.
+	// DerivedFromPullRequest: the run descends from a pull request, or its origin could
+	// not be verified at the upgrade (migration 00099), but it has another cause, so the pull request restrictions would not apply. It must not execute.
 	DerivedFromPullRequest bool
 }
 

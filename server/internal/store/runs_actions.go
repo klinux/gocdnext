@@ -32,8 +32,9 @@ var (
 	// Re-arm a gate through the normal approve/reject path, not rerun.
 	ErrCannotRerunGate = errors.New("store: cannot rerun an approval gate")
 	// ErrRerunDerivedFromPR refuses to rerun, in full or job by job, a run that
-	// descends from a pull request under another cause. It would execute as trusted.
-	ErrRerunDerivedFromPR = errors.New("store: run descends from a pull request and cannot be rerun")
+	// descends from a pull request under another cause, or whose origin could not be
+	// verified at the upgrade. It would execute as trusted.
+	ErrRerunDerivedFromPR = errors.New("store: run descends from a pull request, or its origin is unverifiable, and cannot be rerun")
 	// ErrSnapshotStale is returned by snapshot-CAS write paths
 	// (currently WriteTestResults) when the row's current
 	// (agent_id, attempt) no longer matches what the caller

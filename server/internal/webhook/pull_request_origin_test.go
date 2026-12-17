@@ -2,36 +2,14 @@ package webhook_test
 
 import (
 	"context"
-	"io/fs"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gocdnext/gocdnext/server/internal/dbtest"
 	"github.com/gocdnext/gocdnext/server/internal/store"
-	"github.com/gocdnext/gocdnext/server/migrations"
 )
-
-// originBackfill returns the UPDATE the migration runs over existing rows, so the test
-// exercises the statement that ships and not a copy of it.
-func originBackfill(t *testing.T) string {
-	t.Helper()
-	b, err := fs.ReadFile(migrations.FS, "00099_pull_request_origin.sql")
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
-	}
-	_, rest, ok := strings.Cut(string(b), "\nUPDATE modifications")
-	if !ok {
-		t.Fatal("backfill UPDATE not found in the migration")
-	}
-	body, _, ok := strings.Cut(rest, "\n\n")
-	if !ok {
-		t.Fatal("end of the backfill UPDATE not found")
-	}
-	return "UPDATE modifications" + body
-}
 
 func onlyModificationFromPR(t *testing.T, pool *pgxpool.Pool) bool {
 	t.Helper()
@@ -85,13 +63,7 @@ func TestWebhook_RecordsWhetherTheCommitCameFromAPullRequest(t *testing.T) {
 				t.Errorf("on arrival: from_pull_request = %v, want %v", got, tt.want)
 			}
 
-			ctx := context.Background()
-			if _, err := pool.Exec(ctx, `UPDATE modifications SET from_pull_request = false`); err != nil {
-				t.Fatalf("reset: %v", err)
-			}
-			if _, err := pool.Exec(ctx, originBackfill(t)); err != nil {
-				t.Fatalf("backfill: %v", err)
-			}
+			dbtest.Reapply(t, pool, "00099_pull_request_origin.sql")
 			if got := onlyModificationFromPR(t, pool); got != tt.want {
 				t.Errorf("backfill: from_pull_request = %v, want %v", got, tt.want)
 			}
