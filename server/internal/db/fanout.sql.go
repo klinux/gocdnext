@@ -109,7 +109,8 @@ func (q *Queries) FindRunByUpstream(ctx context.Context, arg FindRunByUpstreamPa
 const getStageSummary = `-- name: GetStageSummary :one
 SELECT s.id AS stage_run_id, s.name AS stage_name,
        r.id AS run_id, r.pipeline_id, r.counter, r.revisions, r.ref,
-       p.name AS pipeline_name
+       p.name AS pipeline_name,
+       run_from_pull_request(r.id) AS from_pull_request
 FROM stage_runs s
 JOIN runs r ON r.id = s.run_id
 JOIN pipelines p ON p.id = r.pipeline_id
@@ -118,14 +119,15 @@ LIMIT 1
 `
 
 type GetStageSummaryRow struct {
-	StageRunID   pgtype.UUID
-	StageName    string
-	RunID        pgtype.UUID
-	PipelineID   pgtype.UUID
-	Counter      int64
-	Revisions    []byte
-	Ref          string
-	PipelineName string
+	StageRunID      pgtype.UUID
+	StageName       string
+	RunID           pgtype.UUID
+	PipelineID      pgtype.UUID
+	Counter         int64
+	Revisions       []byte
+	Ref             string
+	PipelineName    string
+	FromPullRequest bool
 }
 
 // Everything the fanout trigger needs to identify this stage's position
@@ -142,31 +144,40 @@ func (q *Queries) GetStageSummary(ctx context.Context, id pgtype.UUID) (GetStage
 		&i.Revisions,
 		&i.Ref,
 		&i.PipelineName,
+		&i.FromPullRequest,
 	)
 	return i, err
 }
 
 const latestUpstreamRunForManualTrigger = `-- name: LatestUpstreamRunForManualTrigger :one
 SELECT
-    m.id                       AS downstream_material_id,
-    up_run.id                  AS upstream_run_id,
-    up_run.counter             AS upstream_run_counter,
-    up_run.revisions           AS upstream_revisions,
-    COALESCE(up_run.ref, '')::text AS upstream_ref,
-    up.name                    AS upstream_pipeline,
-    COALESCE(m.config->>'stage', '')::text AS upstream_stage
-FROM materials m
-JOIN pipelines down ON down.id = m.pipeline_id
-JOIN pipelines up ON up.project_id = down.project_id
-                 AND up.name = m.config->>'pipeline'
-JOIN runs up_run ON up_run.pipeline_id = up.id
-JOIN stage_runs s ON s.run_id = up_run.id
-                 AND s.name = m.config->>'stage'
-                 AND s.status = 'success'
-WHERE m.pipeline_id = $1::uuid
-  AND m.type = 'upstream'
-  AND COALESCE(m.config->>'status', 'success') = 'success'
-ORDER BY up_run.counter DESC
+    c.downstream_material_id, c.upstream_run_id, c.upstream_run_counter,
+    c.upstream_revisions, c.upstream_ref, c.upstream_pipeline, c.upstream_stage
+FROM (
+    SELECT
+        m.id                       AS downstream_material_id,
+        up_run.id                  AS upstream_run_id,
+        up_run.counter             AS upstream_run_counter,
+        up_run.revisions           AS upstream_revisions,
+        COALESCE(up_run.ref, '')::text AS upstream_ref,
+        up.name                    AS upstream_pipeline,
+        COALESCE(m.config->>'stage', '')::text AS upstream_stage
+    FROM materials m
+    JOIN pipelines down ON down.id = m.pipeline_id
+    JOIN pipelines up ON up.project_id = down.project_id
+                     AND up.name = m.config->>'pipeline'
+    JOIN runs up_run ON up_run.pipeline_id = up.id
+    JOIN stage_runs s ON s.run_id = up_run.id
+                     AND s.name = m.config->>'stage'
+                     AND s.status = 'success'
+    WHERE m.pipeline_id = $1::uuid
+      AND m.type = 'upstream'
+      AND COALESCE(m.config->>'status', 'success') = 'success'
+    ORDER BY up_run.counter DESC
+    OFFSET 0
+) c
+WHERE NOT run_from_pull_request(c.upstream_run_id)
+ORDER BY c.upstream_run_counter DESC
 LIMIT 1
 `
 
@@ -189,6 +200,10 @@ type LatestUpstreamRunForManualTriggerRow struct {
 // lane, never mixing the build's counter with the deploy's own HEAD.
 // Project-scoped (upstream refs are project-local) and honours the material's
 // configured status (default 'success'). Newest by counter.
+// Runs that descend from a pull request are skipped, as the fanout does: their
+// artifacts must not reach a run the PR protections don't apply to. OFFSET 0 keeps the
+// planner from moving that check below the sort, where it would run for every green
+// run. Here it goes newest first and stops at the first match.
 func (q *Queries) LatestUpstreamRunForManualTrigger(ctx context.Context, downstreamPipelineID pgtype.UUID) (LatestUpstreamRunForManualTriggerRow, error) {
 	row := q.db.QueryRow(ctx, latestUpstreamRunForManualTrigger, downstreamPipelineID)
 	var i LatestUpstreamRunForManualTriggerRow

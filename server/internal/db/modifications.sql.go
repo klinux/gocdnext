@@ -12,7 +12,7 @@ import (
 )
 
 const getModificationByKey = `-- name: GetModificationByKey :one
-SELECT id, material_id, revision, branch, author, message, payload, committed_at, detected_at
+SELECT id, material_id, revision, branch, author, message, payload, committed_at, detected_at, from_pull_request
 FROM modifications
 WHERE material_id = $1 AND revision = $2 AND branch IS NOT DISTINCT FROM $3
 LIMIT 1
@@ -37,21 +37,34 @@ func (q *Queries) GetModificationByKey(ctx context.Context, arg GetModificationB
 		&i.Payload,
 		&i.CommittedAt,
 		&i.DetectedAt,
+		&i.FromPullRequest,
 	)
 	return i, err
 }
 
 const insertModification = `-- name: InsertModification :one
 INSERT INTO modifications (
-    material_id, revision, branch, author, message, payload, committed_at
+    material_id, revision, branch, author, message, payload, committed_at, from_pull_request
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $6, $7, $8
 )
 ON CONFLICT (material_id, revision, branch) DO NOTHING
 RETURNING id, material_id, revision, branch, author, message, payload, committed_at, detected_at
 `
 
 type InsertModificationParams struct {
+	MaterialID      pgtype.UUID
+	Revision        string
+	Branch          *string
+	Author          *string
+	Message         *string
+	Payload         []byte
+	CommittedAt     pgtype.Timestamptz
+	FromPullRequest bool
+}
+
+type InsertModificationRow struct {
+	ID          int64
 	MaterialID  pgtype.UUID
 	Revision    string
 	Branch      *string
@@ -59,9 +72,10 @@ type InsertModificationParams struct {
 	Message     *string
 	Payload     []byte
 	CommittedAt pgtype.Timestamptz
+	DetectedAt  pgtype.Timestamptz
 }
 
-func (q *Queries) InsertModification(ctx context.Context, arg InsertModificationParams) (Modification, error) {
+func (q *Queries) InsertModification(ctx context.Context, arg InsertModificationParams) (InsertModificationRow, error) {
 	row := q.db.QueryRow(ctx, insertModification,
 		arg.MaterialID,
 		arg.Revision,
@@ -70,8 +84,9 @@ func (q *Queries) InsertModification(ctx context.Context, arg InsertModification
 		arg.Message,
 		arg.Payload,
 		arg.CommittedAt,
+		arg.FromPullRequest,
 	)
-	var i Modification
+	var i InsertModificationRow
 	err := row.Scan(
 		&i.ID,
 		&i.MaterialID,
@@ -84,4 +99,16 @@ func (q *Queries) InsertModification(ctx context.Context, arg InsertModification
 		&i.DetectedAt,
 	)
 	return i, err
+}
+
+const trustModification = `-- name: TrustModification :exec
+UPDATE modifications SET from_pull_request = false
+WHERE id = $1 AND from_pull_request
+`
+
+// The commit arrived through something other than a pull request (push, poll, HEAD
+// lookup) on the same branch, so it is the project's own code now.
+func (q *Queries) TrustModification(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, trustModification, id)
+	return err
 }

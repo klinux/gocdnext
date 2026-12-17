@@ -24,6 +24,9 @@ type Modification struct {
 	Message     string
 	Payload     json.RawMessage
 	CommittedAt time.Time
+	// FromPullRequest marks a commit only a pull request brought in. "Run latest"
+	// and schedules never pick it.
+	FromPullRequest bool
 }
 
 // ModificationResult reports whether the row was newly inserted. Insertion is
@@ -54,6 +57,8 @@ func insertModificationQ(ctx context.Context, q *db.Queries, mod Modification) (
 		Message:     nullableString(mod.Message),
 		Payload:     payloadOrNull(mod.Payload),
 		CommittedAt: timestampOrNull(mod.CommittedAt),
+
+		FromPullRequest: mod.FromPullRequest,
 	}
 
 	row, err := q.InsertModification(ctx, params)
@@ -69,6 +74,11 @@ func insertModificationQ(ctx context.Context, q *db.Queries, mod Modification) (
 		})
 		if lookupErr != nil {
 			return ModificationResult{}, fmt.Errorf("store: lookup existing modification: %w", lookupErr)
+		}
+		if existing.FromPullRequest && !mod.FromPullRequest {
+			if err := q.TrustModification(ctx, existing.ID); err != nil {
+				return ModificationResult{}, fmt.Errorf("store: trust modification: %w", err)
+			}
 		}
 		return ModificationResult{ID: existing.ID, Created: false}, nil
 	default:

@@ -298,6 +298,7 @@ SELECT m.id, m.material_id, m.revision, m.branch
 FROM modifications m
 JOIN materials mat ON mat.id = m.material_id
 WHERE mat.pipeline_id = $1
+  AND NOT m.from_pull_request
 ORDER BY m.detected_at DESC
 LIMIT 1
 `
@@ -313,7 +314,8 @@ type GetLatestModificationForPipelineRow struct {
 // pipeline. Powers "trigger latest" for manual runs. Ordered by
 // detected_at so the newest webhook delivery wins even when the
 // committer timestamp is older (rebases, fast-forwards of older
-// commits).
+// commits). A commit only a pull request brought in is never "latest": the run
+// would have another cause, and none of the PR protections.
 func (q *Queries) GetLatestModificationForPipeline(ctx context.Context, pipelineID pgtype.UUID) (GetLatestModificationForPipelineRow, error) {
 	row := q.db.QueryRow(ctx, getLatestModificationForPipeline, pipelineID)
 	var i GetLatestModificationForPipelineRow
@@ -327,24 +329,27 @@ func (q *Queries) GetLatestModificationForPipeline(ctx context.Context, pipeline
 }
 
 const getRunForAction = `-- name: GetRunForAction :one
-SELECT id, pipeline_id, status, revisions, cause, cause_detail
+SELECT id, pipeline_id, status, revisions, cause, cause_detail,
+       (cause <> 'pull_request' AND run_from_pull_request(id))::boolean AS derived_from_pull_request
 FROM runs
 WHERE id = $1
 `
 
 type GetRunForActionRow struct {
-	ID          pgtype.UUID
-	PipelineID  pgtype.UUID
-	Status      string
-	Revisions   []byte
-	Cause       string
-	CauseDetail []byte
+	ID                     pgtype.UUID
+	PipelineID             pgtype.UUID
+	Status                 string
+	Revisions              []byte
+	Cause                  string
+	CauseDetail            []byte
+	DerivedFromPullRequest bool
 }
 
 // Thin row used by cancel/rerun handlers to check status + find the
 // pipeline + revisions without pulling the whole detail query. cause +
 // cause_detail let RerunRun reproduce the original run's CI-var context
 // (CI_TAG_NAME, CI_CAUSE, PR metadata) instead of demoting it to manual.
+// derived_from_pull_request: see GetRunForDispatch.
 func (q *Queries) GetRunForAction(ctx context.Context, id pgtype.UUID) (GetRunForActionRow, error) {
 	row := q.db.QueryRow(ctx, getRunForAction, id)
 	var i GetRunForActionRow
@@ -355,6 +360,7 @@ func (q *Queries) GetRunForAction(ctx context.Context, id pgtype.UUID) (GetRunFo
 		&i.Revisions,
 		&i.Cause,
 		&i.CauseDetail,
+		&i.DerivedFromPullRequest,
 	)
 	return i, err
 }

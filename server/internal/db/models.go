@@ -401,15 +401,16 @@ type MergeGroupDestroyed struct {
 }
 
 type Modification struct {
-	ID          int64
-	MaterialID  pgtype.UUID
-	Revision    string
-	Branch      *string
-	Author      *string
-	Message     *string
-	Payload     []byte
-	CommittedAt pgtype.Timestamptz
-	DetectedAt  pgtype.Timestamptz
+	ID              int64
+	MaterialID      pgtype.UUID
+	Revision        string
+	Branch          *string
+	Author          *string
+	Message         *string
+	Payload         []byte
+	CommittedAt     pgtype.Timestamptz
+	DetectedAt      pgtype.Timestamptz
+	FromPullRequest bool
 }
 
 type OidcSigningKey struct {
@@ -528,6 +529,7 @@ type Run struct {
 	// Set once generic terminal run effects have resolved; service cleanup is durable, GitHub is best-effort.
 	TerminalEffectsAt pgtype.Timestamptz
 	ProducedArtifact  bool
+	FromPullRequest   bool
 }
 
 type RunGatePass struct {

@@ -426,3 +426,43 @@ func TestListEnvironments_UnknownProject404(t *testing.T) {
 		t.Fatalf("status = %d, want 404", rr.Code)
 	}
 }
+
+// A deploy made by a run that descends from a pull request must not be repeated by a
+// rollback or a redeploy: both rerun its job.
+func TestRollbackAndRedeploy_RefuseDeploysDerivedFromAPullRequest(t *testing.T) {
+	router, s, pool := environmentsRouter(t)
+	ctx := t.Context()
+	projectID := seedProjectForEnv(t, s, "derived-demo")
+	envID, err := s.EnsureEnvironment(ctx, projectID, "production")
+	if err != nil {
+		t.Fatalf("environment: %v", err)
+	}
+	var jobID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		WITH p AS (INSERT INTO pipelines (project_id, name, definition, definition_raw) VALUES ($1, 'release', '{}', '{}') RETURNING id),
+		     r AS (INSERT INTO runs (pipeline_id, counter, cause, status, revisions, from_pull_request)
+		           SELECT id, 1, 'upstream', 'success', '{}', true FROM p RETURNING id),
+		     st AS (INSERT INTO stage_runs (run_id, name, ordinal, status) SELECT id, 'deploy', 0, 'success' FROM r RETURNING id, run_id)
+		INSERT INTO job_runs (run_id, stage_run_id, name, status) SELECT run_id, id, 'ship', 'success' FROM st RETURNING id`,
+		projectID).Scan(&jobID); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	revID, err := s.CreateDeploymentRevision(ctx, store.CreateDeploymentRevisionInput{EnvironmentID: envID, Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("revision: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE deployment_revisions SET status='success', finished_at=NOW(), job_run_id=$2 WHERE id=$1`, revID, jobID); err != nil {
+		t.Fatalf("revision: %v", err)
+	}
+
+	if got := postRollback(t, router, "derived-demo", envID.String(), revID.String()); got != http.StatusUnprocessableEntity {
+		t.Errorf("rollback status = %d, want 422", got)
+	}
+	if got := postRedeploy(t, router, "derived-demo", envID.String()); got != http.StatusUnprocessableEntity {
+		t.Errorf("redeploy status = %d, want 422", got)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM job_runs WHERE id=$1`, jobID).Scan(&status); err != nil || status != "success" {
+		t.Errorf("job status = %q (%v), want it untouched", status, err)
+	}
+}

@@ -915,3 +915,27 @@ func TestRerunJob_ReopensGithubCheckForSameRun(t *testing.T) {
 		t.Fatalf("ReportRunCreated = %v, want [%s] (same run)", spy.created, runID)
 	}
 }
+
+// A run that descends from a pull request under another cause would execute as trusted.
+func TestRerun_DerivedFromPullRequestReturns422(t *testing.T) {
+	h, pool := handler(t)
+	runID, _ := seedRunWithModification(t, pool)
+	finishRun(t, pool, runID)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE modifications SET from_pull_request = true`); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	var jobID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM job_runs WHERE run_id=$1 LIMIT 1`, runID).Scan(&jobID); err != nil {
+		t.Fatalf("job: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE job_runs SET status='success' WHERE id=$1`, jobID); err != nil {
+		t.Fatalf("finish job: %v", err)
+	}
+	for _, path := range []string{"/api/v1/runs/" + runID.String() + "/rerun", "/api/v1/job_runs/" + jobID.String() + "/rerun"} {
+		rr := doPost(h, path, nil)
+		if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "pull request") {
+			t.Errorf("%s: status = %d body=%s, want 422 citing the pull request", path, rr.Code, rr.Body.String())
+		}
+	}
+}

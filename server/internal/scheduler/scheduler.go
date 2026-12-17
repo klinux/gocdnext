@@ -167,6 +167,11 @@ func (s *Scheduler) dispatchRun(ctx context.Context, runID uuid.UUID) {
 		return
 	}
 
+	if run.DerivedFromPullRequest {
+		s.refuseDerivedFromPullRequest(ctx, jobs)
+		return
+	}
+
 	// hold accumulates the ONE explanation this tick will stamp on the run.
 	// Every gate below records into it instead of writing immediately: the
 	// column is run-level while the blockers are per-job, so writing per job

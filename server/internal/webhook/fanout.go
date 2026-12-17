@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gocdnext/gocdnext/server/internal/store"
+	"github.com/gocdnext/gocdnext/server/pkg/domain"
 )
 
 // fanOutInput collects everything fanOutMaterials needs to spawn a
@@ -91,6 +92,8 @@ func fanOutMaterials(ctx context.Context, log *slog.Logger, s *store.Store, in f
 			Message:     in.Message,
 			Payload:     in.Payload,
 			CommittedAt: in.CommittedAt,
+
+			FromPullRequest: in.Cause == string(domain.CausePullRequest),
 		})
 		if err != nil {
 			oc.Err = fmt.Errorf("insert modification: %w", err)

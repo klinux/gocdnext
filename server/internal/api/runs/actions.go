@@ -448,6 +448,8 @@ func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "run not found", http.StatusNotFound)
 	case errors.Is(err, store.ErrRunActive):
 		http.Error(w, "run is still active (queued/running) — cannot rerun", http.StatusConflict)
+	case errors.Is(err, store.ErrRerunDerivedFromPR):
+		http.Error(w, derivedFromPRMessage, http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrPRHeadRerunUnsupported):
 		http.Error(w, "a PR-head run cannot be fully rerun (rerun an individual job, or re-trigger the PR)", http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrNoModificationForPipeline),
@@ -458,6 +460,8 @@ func (h *Handler) Rerun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }
+
+const derivedFromPRMessage = "this run came from a pull request, or its origin can no longer be verified, and cannot be rerun — start a new run from the branch"
 
 // RerunJob handles POST /api/v1/job_runs/{id}/rerun — re-executes a
 // single terminal job inside its existing run. Returns:
@@ -507,6 +511,8 @@ func (h *Handler) RerunJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "job_run not found", http.StatusNotFound)
 	case errors.Is(err, store.ErrJobRunActive):
 		http.Error(w, "job is still active — cancel first", http.StatusConflict)
+	case errors.Is(err, store.ErrRerunDerivedFromPR):
+		http.Error(w, derivedFromPRMessage, http.StatusUnprocessableEntity)
 	case errors.Is(err, store.ErrCannotRerunGate):
 		http.Error(w, "an approval gate cannot be rerun — approve or reject it instead", http.StatusConflict)
 	default:

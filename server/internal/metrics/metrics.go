@@ -155,6 +155,16 @@ var (
 		[]string{"provider", "outcome"},
 	)
 
+	// FanoutSuppressed counts downstream runs that were not created, by reason.
+	// "pull_request": the upstream run descends from a pull request.
+	FanoutSuppressed = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "gocdnext_fanout_suppressed_total",
+			Help: "Downstream runs not created on purpose, by reason.",
+		},
+		[]string{"reason"},
+	)
+
 	// RunsSuperseded counts runs canceled by latest-wins supersede (#97),
 	// incremented once per superseded run when its effects fire. A rising rate is
 	// healthy churn (a busy lane getting frequent newer revisions), not an error.
@@ -324,6 +334,7 @@ func init() {
 		LogBatcherSessionDiscarded,
 		RetentionDroppedLogPartitions,
 		WebhookDeliveries,
+		FanoutSuppressed,
 		RunsSuperseded,
 		ApprovalsExpired,
 		SupersedeBackstopErrors,

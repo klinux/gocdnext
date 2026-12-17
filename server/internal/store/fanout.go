@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/gocdnext/gocdnext/server/internal/db"
+	"github.com/gocdnext/gocdnext/server/internal/metrics"
 	"github.com/gocdnext/gocdnext/server/pkg/domain"
 )
 
@@ -95,6 +97,10 @@ type FanoutTriggeredRun struct {
 // matches this stage + pipeline and queues a run for each. Partial failures
 // are reported via the returned error (joined) so one bad downstream doesn't
 // swallow siblings.
+//
+// A run that descends from a pull request triggers nothing. The downstream run would
+// have cause 'upstream', so it would get closed secrets, cluster credentials and
+// deploys while consuming artifacts the PR produced.
 func (s *Store) FanoutFromStage(ctx context.Context, stageRunID uuid.UUID) ([]FanoutTriggeredRun, error) {
 	summary, err := s.q.GetStageSummary(ctx, pgUUID(stageRunID))
 	if err != nil {
@@ -107,6 +113,14 @@ func (s *Store) FanoutFromStage(ctx context.Context, stageRunID uuid.UUID) ([]Fa
 	})
 	if err != nil {
 		return nil, fmt.Errorf("store: fanout: list downstreams: %w", err)
+	}
+
+	if len(matches) > 0 && summary.FromPullRequest {
+		metrics.FanoutSuppressed.WithLabelValues("pull_request").Add(float64(len(matches)))
+		slog.Info("store: fanout suppressed, run comes from a pull request",
+			"run_id", fromPgUUID(summary.RunID), "pipeline", summary.PipelineName,
+			"stage", summary.StageName, "downstreams", len(matches))
+		return nil, nil
 	}
 
 	var errs []error

@@ -122,6 +122,10 @@ resolved) and a [native deploy](/gocdnext/docs/concepts/native-deploy/) to an
 environment with a registered or declared target. Both fail the job. PR runs on
 the base branch's config are unaffected.
 
+Runs of a pull request also
+[don't trigger downstream pipelines](/gocdnext/docs/concepts/materials/#pull-requests-dont-trigger-downstreams),
+where none of these restrictions would apply.
+
 `id_tokens` are still minted for PR runs, under the separate
 [`:pull_request` subject](/gocdnext/docs/concepts/id-tokens/#the-sub-grammar-pin-your-policies-here).
 Make sure no cloud policy matches it with a wildcard such as

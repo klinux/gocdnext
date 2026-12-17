@@ -63,6 +63,10 @@ gocdnext_retention_dropped_log_partitions_total 6
 # TYPE gocdnext_webhook_deliveries_total counter
 gocdnext_webhook_deliveries_total{provider="github",outcome="accepted"} 412
 
+# HELP gocdnext_fanout_suppressed_total Downstream runs not created on purpose, by reason.
+# TYPE gocdnext_fanout_suppressed_total counter
+gocdnext_fanout_suppressed_total{reason="pull_request"} 9
+
 # HELP gocdnext_jobs_reclaimed_total Stale/abandoned job reclaims by reason and per-job outcome.
 # TYPE gocdnext_jobs_reclaimed_total counter
 gocdnext_jobs_reclaimed_total{reason="stale",outcome="requeued"} 7
