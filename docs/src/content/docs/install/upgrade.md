@@ -65,7 +65,8 @@ flow is. Restore is `pg_restore -d gocdnext gocdnext-pre-upgrade.dump`.
 ### 3. Pause the agents (optional)
 
 A clean upgrade doesn't require this — agents reconnect after the
-control plane rolls. But if you want to avoid jobs landing
+control plane rolls. Jobs running when an agent loses its server are
+stopped and requeued, so they start over. But if you want to avoid jobs landing
 mid-rollout (and possibly being marked `running` against an agent
 the new control plane doesn't know about yet), scale them to zero
 first:

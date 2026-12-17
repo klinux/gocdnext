@@ -55,6 +55,14 @@ type Config struct {
 	// KubernetesEngine on in-cluster deployments.
 	Engine engine.Engine
 
+	// JobStopTimeout bounds the wait for cancelled jobs to clean up after the
+	// stream ends. Zero uses the default.
+	JobStopTimeout time.Duration
+
+	// ReconnectMin is Supervise's first retry delay; it doubles up to 30s. Zero
+	// uses the default.
+	ReconnectMin time.Duration
+
 	// DialOpts lets tests inject a bufconn dialer or custom credentials.
 	// When nil, the client uses insecure.NewCredentials — the MVP assumes a
 	// private network; TLS comes later.
@@ -223,7 +231,7 @@ func New(cfg Config, log *slog.Logger) *Client {
 
 // Run dials, Registers, then blocks running the heartbeat/receive loop until an
 // unrecoverable error, or until `drainTrigger` fires (SIGTERM) and the graceful
-// drain completes. It does not retry — the supervisor restarts the process.
+// drain completes. It handles one session; Supervise reconnects.
 //
 // `ctx` is the PROCESS lifetime (Background from main): the gRPC stream and the
 // jobs root here so SIGTERM does NOT tear them down — the drain does, after its
@@ -364,7 +372,7 @@ func (c *Client) Run(ctx context.Context, drainTrigger <-chan struct{}) error {
 			c.log.Info("drain trigger during register; exiting cleanly")
 			return nil
 		default:
-			return err
+			return registerError(err)
 		}
 	}
 	c.log.Info("registered", "session", reg.SessionId, "heartbeat_seconds", reg.HeartbeatSeconds)
@@ -549,14 +557,16 @@ func (c *Client) runStream(streamCtx context.Context, cancelStream context.Cance
 	go func() { sendErrCh <- c.sendLoop(streamCtx, stream, hb, outbound) }()
 
 	var (
-		outcome DrainOutcome
-		sendErr error
-		recvErr error
+		outcome  DrainOutcome
+		draining bool
+		sendErr  error
+		recvErr  error
 	)
 	select {
 	case <-drainTrigger:
 		// Graceful shutdown: run the drain protocol against the LIVE stream, then
 		// tear down. The drain consumes recvErrCh (waits for the server EOF).
+		draining = true
 		outcome = c.drain(streamCtx, outbound, recvErrCh)
 		cancelStream() // cancel estCtx → unblock a wedged Send/Recv before waiting
 		sendErr = <-sendErrCh
@@ -568,6 +578,15 @@ func (c *Client) runStream(streamCtx context.Context, cancelStream context.Cance
 		recvErr = <-recvErrCh
 	}
 
+	// The stream ctx is cancelled, and every job with it.
+	if err := c.stopJobs(draining); err != nil && !draining {
+		return outcome, err
+	}
+
+	// Send only reports io.EOF for a broken stream; the cause comes from Recv.
+	if errors.Is(sendErr, io.EOF) {
+		sendErr = nil
+	}
 	if sendErr != nil &&
 		!errors.Is(sendErr, context.Canceled) &&
 		!errors.Is(sendErr, context.DeadlineExceeded) {
