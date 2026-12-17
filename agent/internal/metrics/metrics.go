@@ -38,6 +38,13 @@ var (
 		Help: "Log lines dropped because the outbound stream buffer was full.",
 	})
 
+	// Reconnects counts sessions that ended without a drain. Every one aborts the
+	// jobs running on the agent, which the server then requeues.
+	Reconnects = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "gocdnext_agent_reconnects_total",
+		Help: "Server sessions that ended unexpectedly and were retried.",
+	})
+
 	// JobPhaseSeconds is the wall-clock a job spent in each coarse phase. The
 	// `phase` label is a CLOSED set (prep|task|post_job) — deliberately not the
 	// free-form human phase markers, which would be unbounded. `post_job` is a
@@ -74,6 +81,7 @@ var (
 func init() {
 	Registry.MustRegister(
 		LogLinesDropped,
+		Reconnects,
 		JobPhaseSeconds,
 		K8sTransientRetries,
 		collectors.NewGoCollector(),

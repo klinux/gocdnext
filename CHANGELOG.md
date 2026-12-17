@@ -8,6 +8,22 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Agents no longer leave job pods behind when they lose the server.** A server
+  restart ended the agent process before it could delete its job pods, and they
+  kept running, with their CPU requests, until someone removed them. The agent now
+  waits for that cleanup and reconnects without restarting. Jobs running at that
+  moment are still requeued. After a crash (OOM, lost node), the agent deletes the
+  pods its previous process left when it starts again. Pods created by earlier
+  versions have no owner label and need one manual cleanup.
+- **Agent: the log now shows why a session ended** instead of a bare `EOF`.
+
+### Added
+
+- `gocdnext_agent_reconnects_total`: sessions that ended unexpectedly. Agent
+  restarts no longer signal this.
+
 ## v0.133.0 — 2026-12-16
 
 ### Added

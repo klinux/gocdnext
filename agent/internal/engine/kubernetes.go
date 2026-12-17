@@ -123,6 +123,8 @@ type KubernetesConfig struct {
 	// creates (empty = no label). The chart sets it to the release name so its
 	// NetworkPolicies select only this release's pods.
 	Instance string
+	// AgentName is stamped on job pods so DeleteOrphanedJobPods can find them.
+	AgentName string
 	// EgressProxy is the http://host:port of a forward proxy handed to every
 	// container of a job pod that opens connections. Empty = none.
 	EgressProxy string
@@ -624,7 +626,7 @@ func (k *Kubernetes) BuildPodSpec(spec ScriptSpec) *corev1.Pod {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      k.nowName(),
 			Namespace: k.cfg.Namespace,
-			Labels:    k.withInstance(podLabels(spec)),
+			Labels:    k.jobPodLabels(podLabels(spec)),
 		},
 		Spec: corev1.PodSpec{
 			RestartPolicy:    corev1.RestartPolicyNever,

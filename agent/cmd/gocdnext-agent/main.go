@@ -111,8 +111,11 @@ func main() {
 
 	logger.Info("agent starting", "server", cfg.ServerAddr, "agent_id", cfg.AgentID)
 
-	client := rpc.New(cfg, logger)
-	if err := client.Run(context.Background(), drainTrigger); err != nil {
+	if k, ok := eng.(*engine.Kubernetes); ok {
+		deleteOrphans(k, logger)
+	}
+
+	if err := rpc.Supervise(context.Background(), cfg, logger, drainTrigger); err != nil {
 		logger.Error("agent run", "err", err)
 		os.Exit(1)
 	}
@@ -311,6 +314,7 @@ func buildEngine(logger *slog.Logger) (engine.Engine, error) {
 		cfg := engine.KubernetesConfig{
 			Namespace:           os.Getenv("GOCDNEXT_K8S_NAMESPACE"),
 			Instance:            os.Getenv("GOCDNEXT_K8S_INSTANCE"),
+			AgentName:           os.Getenv("GOCDNEXT_AGENT_NAME"),
 			KubeconfigPath:      os.Getenv("GOCDNEXT_KUBECONFIG"),
 			WorkspacePVCName:    os.Getenv("GOCDNEXT_K8S_WORKSPACE_PVC"),
 			WorkspaceMountPath:  os.Getenv("GOCDNEXT_K8S_WORKSPACE_PATH"),
