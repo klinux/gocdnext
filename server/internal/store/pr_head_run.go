@@ -232,6 +232,8 @@ func (s *Store) CreatePRHeadRun(ctx context.Context, in CreatePRHeadRunInput) (R
 		Message:     in.Message,
 		Payload:     in.Payload,
 		CommittedAt: in.CommittedAt,
+
+		FromPullRequest: true,
 	})
 	if err != nil {
 		return RunCreated{}, false, err

@@ -43,8 +43,18 @@ before upgrading.
 
 - `gocdnext_agent_reconnects_total`: sessions that ended unexpectedly. Agent
   restarts no longer signal this.
+- `gocdnext_fanout_suppressed_total{reason}`: downstream runs not created on purpose.
 
 ### Security
+
+- **Pull request runs no longer trigger downstream pipelines.** The downstream run had
+  cause `upstream`, so the pull request restrictions on secrets, clusters and deploys
+  did not apply to it. *Run latest* and schedules also skip upstream runs and commits
+  that came only from a pull request. Pushes, tags, manual runs and the merge queue
+  chain as before. **If you validate PRs through chained pipelines**, move
+  those jobs to a pipeline with `pull_request` in its `when.event`. **Downstream runs created
+  before the upgrade are not removed**: cancel the ones you don't want, and don't
+  rerun them.
 
 - **Pull requests can't use a runner profile that holds literal secrets.** On every
   `pull_request` run, with the PR's own config or the base branch's, each secret of

@@ -401,15 +401,16 @@ type MergeGroupDestroyed struct {
 }
 
 type Modification struct {
-	ID          int64
-	MaterialID  pgtype.UUID
-	Revision    string
-	Branch      *string
-	Author      *string
-	Message     *string
-	Payload     []byte
-	CommittedAt pgtype.Timestamptz
-	DetectedAt  pgtype.Timestamptz
+	ID              int64
+	MaterialID      pgtype.UUID
+	Revision        string
+	Branch          *string
+	Author          *string
+	Message         *string
+	Payload         []byte
+	CommittedAt     pgtype.Timestamptz
+	DetectedAt      pgtype.Timestamptz
+	FromPullRequest bool
 }
 
 type OidcSigningKey struct {

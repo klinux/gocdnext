@@ -479,10 +479,12 @@ RETURNING jr.id, jr.run_id, jr.stage_run_id, jr.attempt, jr.name;
 -- pipeline. Powers "trigger latest" for manual runs. Ordered by
 -- detected_at so the newest webhook delivery wins even when the
 -- committer timestamp is older (rebases, fast-forwards of older
--- commits).
+-- commits). A commit only a pull request brought in is never "latest": the run
+-- would have another cause, and none of the PR protections.
 SELECT m.id, m.material_id, m.revision, m.branch
 FROM modifications m
 JOIN materials mat ON mat.id = m.material_id
 WHERE mat.pipeline_id = $1
+  AND NOT m.from_pull_request
 ORDER BY m.detected_at DESC
 LIMIT 1;

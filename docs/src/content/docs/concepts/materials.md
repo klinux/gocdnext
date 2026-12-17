@@ -99,6 +99,22 @@ This is what makes monorepo fanout safe — the deploy is always
 running against the exact code the test passed on, not the latest
 HEAD which might've moved.
 
+### Pull requests don't trigger downstreams
+
+A run that started from a pull request **never** creates downstream runs. The
+downstream's `cause` would be `upstream`, so the
+[pull request restrictions](/gocdnext/docs/concepts/secrets/#pull-request-exposure)
+would not apply to it: it could receive secrets closed to PRs, or deploy what the PR
+built. Pushes, tags, manual runs and the merge queue chain normally.
+
+*Run latest* and schedules follow the same rule: they skip upstream runs and commits
+that came only from a pull request. Once the commit reaches the branch by a push, it
+counts as any other.
+
+To validate something on the PR itself, put it in a pipeline with `pull_request` in
+its own `when.event`. Each suppressed run is logged by the server and
+counted in `gocdnext_fanout_suppressed_total{reason="pull_request"}`.
+
 ### Multiple upstreams
 
 A pipeline can have multiple upstream materials. The run fires

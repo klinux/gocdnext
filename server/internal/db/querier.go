@@ -786,7 +786,8 @@ type Querier interface {
 	// pipeline. Powers "trigger latest" for manual runs. Ordered by
 	// detected_at so the newest webhook delivery wins even when the
 	// committer timestamp is older (rebases, fast-forwards of older
-	// commits).
+	// commits). A commit only a pull request brought in is never "latest": the run
+	// would have another cause, and none of the PR protections.
 	GetLatestModificationForPipeline(ctx context.Context, pipelineID pgtype.UUID) (GetLatestModificationForPipelineRow, error)
 	// Fetches the row we need to bcrypt-compare on a login POST.
 	// Filtering by provider keeps an OIDC user with the same email
@@ -1011,7 +1012,7 @@ type Querier interface {
 	// reissued line keeps its first-emission timestamp.
 	InsertLogLine(ctx context.Context, arg InsertLogLineParams) error
 	InsertMaterial(ctx context.Context, arg InsertMaterialParams) (Material, error)
-	InsertModification(ctx context.Context, arg InsertModificationParams) (Modification, error)
+	InsertModification(ctx context.Context, arg InsertModificationParams) (InsertModificationRow, error)
 	// ON CONFLICT DO NOTHING against the one-active partial index:
 	// concurrent EnsureActiveOIDCKey calls race here and exactly one
 	// wins. Caller re-SELECTs on 0 rows.
@@ -1121,6 +1122,10 @@ type Querier interface {
 	// lane, never mixing the build's counter with the deploy's own HEAD.
 	// Project-scoped (upstream refs are project-local) and honours the material's
 	// configured status (default 'success'). Newest by counter.
+	// Runs that descend from a pull request are skipped, as the fanout does: their
+	// artifacts must not reach a run the PR protections don't apply to. OFFSET 0 keeps the
+	// planner from moving that check below the sort, where it would run for every green
+	// run. Here it goes newest first and stops at the first match.
 	LatestUpstreamRunForManualTrigger(ctx context.Context, downstreamPipelineID pgtype.UUID) (LatestUpstreamRunForManualTriggerRow, error)
 	ListAPITokensByServiceAccount(ctx context.Context, serviceAccountID pgtype.UUID) ([]ListAPITokensByServiceAccountRow, error)
 	// Tokens this user owns, newest first. Used by /settings/api-tokens.
@@ -2216,6 +2221,9 @@ type Querier interface {
 	// debounce in the middleware so we don't rewrite the row on every
 	// 2s dashboard poll.
 	TouchUserSession(ctx context.Context, id []byte) error
+	// The commit arrived through something other than a pull request (push, poll, HEAD
+	// lookup) on the same branch, so it is the project's own code now.
+	TrustModification(ctx context.Context, id int64) error
 	// Maintenance of the analytics_run_daily rollup (#128 phase 1).
 	//
 	// A run's bucket is MUTABLE: RerunJob/RerunRun reopen the same row (finished_at
