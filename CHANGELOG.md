@@ -8,8 +8,37 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+## v0.134.0 — 2026-12-17
+
+### Before you upgrade
+
+This release adds **migration `00099_pull_request_origin`**. The server applies it at
+startup, in one transaction: it adds `from_pull_request` to `modifications` and `runs`,
+scans both tables to mark commits that came only from a pull request and runs that
+descend from one or whose origin can't be verified, and creates the SQL function
+`run_from_pull_request`. Until it commits, both tables are locked, so the previous
+server can't create or update runs. It took 5–6 s with 100k modifications (1 GB of
+payloads) and 100k runs; measure it on a copy of your database first. It is
+forward-only.
+
+Do these first, in this order:
+
+1. **Measure the migration on a copy of your database**, to size the maintenance
+   window.
+2. **Cancel running jobs of runs derived from a pull request.** The upgrade doesn't stop
+   them, and they keep the secrets they already received. The query in the description
+   of [#438](https://github.com/klinux/gocdnext/pull/438) lists them and works before
+   the migration.
+3. **Cancel queued runs you no longer want.** Runs stuck on the problems fixed below
+   start moving again, with the definition they were created with.
+4. **Migrate runner profiles that hold literal secrets** if pull request builds use
+   them. See "Runner profiles on pull requests" in the secrets docs.
+
 ### Fixed
 
+- **The codecov plugin uploads again.** A rebuild picked up `sentry-sdk` 3.x, which
+  removed an option `codecov-cli` passes at startup, so every upload crashed before
+  reaching the API. The plugin now pins `sentry-sdk` below 3.
 - **Runs execute the definition they were created with.** Jobs were looked up in
   the pipeline's current definition, so applying a change while a run waited gave it
   the new scripts, services and variables, and a job that had been renamed or removed
