@@ -13,7 +13,6 @@ import (
 	gocdnextv1 "github.com/gocdnext/gocdnext/proto/gen/go/gocdnext/v1"
 	"github.com/gocdnext/gocdnext/server/internal/store"
 	"github.com/gocdnext/gocdnext/server/pkg/compliance"
-	"github.com/gocdnext/gocdnext/server/pkg/domain"
 	"github.com/gocdnext/gocdnext/server/pkg/refs"
 )
 
@@ -31,38 +30,13 @@ func BuildAssignment(
 	clusterKubeconfig string,
 	clusterMasks []string,
 ) (*gocdnextv1.JobAssignment, *DeployTarget, error) {
-	var def domain.Pipeline
-	if err := json.Unmarshal(run.Definition, &def); err != nil {
-		return nil, nil, fmt.Errorf("scheduler: decode pipeline: %w", err)
+	def, err := decodeRunDefinition(run)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	jobDef, ok := findJob(def.Jobs, job.Name)
-	if !ok {
-		// Synth notification jobs aren't in def.Jobs — they're
-		// materialized at run-create time from the effective
-		// notifications list (pipeline's own or, when silent,
-		// the project's). Resolve via the same priority the run
-		// creator used so a dispatch always talks to the same
-		// spec the synth came from.
-		if idx, isNotif := domain.NotificationIndexFromName(job.Name); isNotif {
-			n, ok := effectiveNotificationAtIndex(def.Notifications, run.ProjectNotifications, idx)
-			if !ok {
-				return nil, nil, fmt.Errorf("scheduler: notification idx %d out of range", idx)
-			}
-			image, err := domain.ResolvePluginRef(n.Uses)
-			if err != nil {
-				return nil, nil, fmt.Errorf("scheduler: notification %d: %w", idx, err)
-			}
-			jobDef = domain.Job{
-				Name:    job.Name,
-				Stage:   domain.NotificationStageName,
-				Image:   image,
-				Tasks:   []domain.Task{{Plugin: &domain.PluginStep{Image: image, Settings: n.With}}},
-				Secrets: append([]string(nil), n.Secrets...),
-			}
-		} else {
-			return nil, nil, fmt.Errorf("scheduler: job %q not in pipeline definition", job.Name)
-		}
+	jobDef, err := jobDefinition(def, run.ProjectNotifications, job.Name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("scheduler: %w", err)
 	}
 
 	// #97 defence in depth (last layer): an approval gate is a state transition,

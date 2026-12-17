@@ -849,10 +849,12 @@ type Querier interface {
 	// cause_detail let RerunRun reproduce the original run's CI-var context
 	// (CI_TAG_NAME, CI_CAUSE, PR metadata) instead of demoting it to manual.
 	GetRunForAction(ctx context.Context, id pgtype.UUID) (GetRunForActionRow, error)
-	// project_notifications tags along so the dispatcher can resolve
-	// synth notification jobs that inherited their spec from the
-	// project (pipeline didn't declare `notifications:`). Single
-	// round-trip keeps the dispatch hot path tight.
+	// definition is the run's OWN snapshot (migration 00067): what a run executes is
+	// fixed when it is created, whatever is applied to the pipeline afterwards. Only
+	// runs that predate the snapshot carry '{}' and fall back to the pipeline.
+	//
+	// project_notifications matters only to runs created before inherited
+	// notifications were captured in that snapshot; newer ones never read it.
 	//
 	// r.cause + r.cause_detail come along because scheduler/civars.go
 	// materialises CI_CAUSE + the cause-specific env vars from them
@@ -883,6 +885,8 @@ type Querier interface {
 	// the synthetic _notifications). The cascade uses this to decide the
 	// final run.status when finalizing — notification success/failure
 	// must not flip a user run from success to failed or vice versa.
+	// seconds_since_finished uses the database clock on both sides; 0 when no job
+	// has finished.
 	GetRunUserStageOutcome(ctx context.Context, runID pgtype.UUID) (GetRunUserStageOutcomeRow, error)
 	// pl.definition is returned so the read path can decode the
 	// notifications array and stamp on/uses onto synth job rows

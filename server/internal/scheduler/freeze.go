@@ -96,7 +96,7 @@ func (m freezeMemo) envFor(jobName string) string { return m.envByJob[jobName] }
 // `environment:` (a migration), via Job.TargetEnvironment. That is what lets a
 // freeze hold a non-deploy job.
 //
-// The per-call alternative (jobDefFromDefinition) unmarshals the ENTIRE pipeline
+// The per-call alternative (decode, then find the job) unmarshals the ENTIRE pipeline
 // definition every time, so reaching for it inside a per-job loop turns one
 // decode into N. See BenchmarkFreezePreScan for the measured difference on a
 // 50-job pipeline.

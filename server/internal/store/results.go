@@ -510,6 +510,8 @@ func cascadeAfterJobCompletion(ctx context.Context, q *db.Queries, stageRunID, r
 type UserStageOutcome struct {
 	Failed   int64
 	Canceled int64
+	// FinishedAgo is how long ago the last user-stage job finished.
+	FinishedAgo time.Duration
 }
 
 // GetRunUserStageOutcome returns the aggregate tally of user-stage
@@ -520,7 +522,10 @@ func (s *Store) GetRunUserStageOutcome(ctx context.Context, runID uuid.UUID) (Us
 	if err != nil {
 		return UserStageOutcome{}, fmt.Errorf("store: user stage outcome: %w", err)
 	}
-	return UserStageOutcome{Failed: row.Failed, Canceled: row.Canceled}, nil
+	return UserStageOutcome{
+		Failed: row.Failed, Canceled: row.Canceled,
+		FinishedAgo: time.Duration(row.SecondsSinceFinished) * time.Second,
+	}, nil
 }
 
 // NotificationTriggerMatches reports whether a notification's

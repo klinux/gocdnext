@@ -1048,29 +1048,6 @@ func TestBuildAssignment_MissingSecretIsError(t *testing.T) {
 	}
 }
 
-func TestJobSecretsFromDefinition_Extracts(t *testing.T) {
-	def := domain.Pipeline{
-		Stages: []string{"s"},
-		Jobs: []domain.Job{
-			{Name: "a", Stage: "s", Secrets: []string{"X"}},
-			{Name: "b", Stage: "s"},
-		},
-	}
-	defJSON, _ := json.Marshal(def)
-
-	got, err := scheduler.JobSecretsFromDefinition(defJSON, "a")
-	if err != nil || len(got) != 1 || got[0] != "X" {
-		t.Fatalf("secrets for a = %v err=%v", got, err)
-	}
-	got, err = scheduler.JobSecretsFromDefinition(defJSON, "b")
-	if err != nil || len(got) != 0 {
-		t.Fatalf("secrets for b = %v err=%v", got, err)
-	}
-	if _, err := scheduler.JobSecretsFromDefinition(defJSON, "nope"); err == nil {
-		t.Fatalf("expected error for unknown job name")
-	}
-}
-
 func TestBuildAssignment_MapsTasksAndCheckouts(t *testing.T) {
 	def := domain.Pipeline{
 		Stages: []string{"build"},

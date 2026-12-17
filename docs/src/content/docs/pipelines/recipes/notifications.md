@@ -36,6 +36,18 @@ notifications:
 'l' on `canceled` (the parser canonical form). The notification
 fires only when the run's terminal status matches.
 
+A run keeps the notifications it was created with, including the ones it inherited
+from the project: editing the list later affects new runs only. A failing
+notification never changes the run's status.
+
+If a run closes more than 24 hours after its last job, its notifications are
+skipped instead of announcing something long past. Rerunning the notification job
+sends it anyway.
+
+On a pull request, a notification gets only secrets with
+["Expose to pull requests"](/gocdnext/docs/concepts/secrets/#pull-request-exposure)
+on. One that needs any other secret fails without being sent.
+
 Substitution rules apply: reference a secret as `${{ NAME }}` or the
 explicit `${{ secrets.NAME }}` (both resolve when `NAME` is listed in
 `secrets:`); deeper dotted forms and function calls are rejected.

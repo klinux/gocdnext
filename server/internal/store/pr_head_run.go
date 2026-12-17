@@ -212,8 +212,13 @@ func (s *Store) CreatePRHeadRun(ctx context.Context, in CreatePRHeadRunInput) (R
 	}
 
 	// Snapshot bytes are produced from the FINAL effective definition only.
+	// Notifications are inherited here, not left to insertRunRowsTx, so that
+	// config_digest covers exactly the bytes the run stores.
 	runDef, err := effectiveDefFromPipeline(effective)
 	if err != nil {
+		return RunCreated{}, false, fmt.Errorf("store: pr-head: %w", err)
+	}
+	if runDef, err = withInheritedNotifications(runDef, lc.ProjectNotifications); err != nil {
 		return RunCreated{}, false, fmt.Errorf("store: pr-head: %w", err)
 	}
 

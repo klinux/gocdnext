@@ -51,11 +51,7 @@ func (s *Scheduler) createDeployRevision(ctx context.Context, run store.RunForDi
 // Profile lookup is by name from the job definition; missing profile
 // fails the dispatch with a clear error so the operator notices a
 // rename/typo instead of silently shipping without the env.
-func (s *Scheduler) resolveProfile(ctx context.Context, run store.RunForDispatch, jobName string) (store.ResolvedProfile, error) {
-	jobDef, err := jobDefFromDefinition(run.Definition, jobName)
-	if err != nil {
-		return store.ResolvedProfile{}, err
-	}
+func (s *Scheduler) resolveProfile(ctx context.Context, run store.RunForDispatch, jobDef domain.Job) (store.ResolvedProfile, error) {
 	// When the job declares no profile, fall back to `default` if
 	// it exists. Mirrors the apply-time fallback in
 	// store.ResolveProfiles (which fills resource bounds from the
@@ -69,10 +65,18 @@ func (s *Scheduler) resolveProfile(ctx context.Context, run store.RunForDispatch
 	// found) still fails the dispatch.
 	// A pull_request run must not read PR-closed global secrets via a profile's
 	// {{secret:NAME}} templates (the profile is PR-author-selectable), so thread
-	// the PR flag into profile resolution — same gate as job-declared secrets.
+	// the PR flag into profile resolution — same gate as job-declared secrets. A
+	// PR-head run also wrote the script that reads that env, so it gets the
+	// stricter resolution that refuses literal profile secrets, `default` included.
 	isPR := run.Cause == string(domain.CausePullRequest)
+	resolve := func(name string) (store.ResolvedProfile, error) {
+		if run.IsPRHead() {
+			return s.store.ResolveProfileForPRHead(ctx, s.cipher, name)
+		}
+		return s.store.ResolveProfileByName(ctx, s.cipher, name, isPR)
+	}
 	if jobDef.Profile == "" {
-		resolved, err := s.store.ResolveProfileByName(ctx, s.cipher, store.DefaultRunnerProfileName, isPR)
+		resolved, err := resolve(store.DefaultRunnerProfileName)
 		if err != nil {
 			if errors.Is(err, store.ErrRunnerProfileNotFound) {
 				return store.ResolvedProfile{}, nil
@@ -81,23 +85,19 @@ func (s *Scheduler) resolveProfile(ctx context.Context, run store.RunForDispatch
 		}
 		return resolved, nil
 	}
-	resolved, err := s.store.ResolveProfileByName(ctx, s.cipher, jobDef.Profile, isPR)
+	resolved, err := resolve(jobDef.Profile)
 	if err != nil {
 		return store.ResolvedProfile{}, fmt.Errorf("profile %q: %w", jobDef.Profile, err)
 	}
 	return resolved, nil
 }
 
-// resolveJobSecrets reads the declared secret names off the pipeline
-// definition snapshot, then asks the configured Resolver for their values.
+// resolveJobSecrets takes the secret names the job declares, then asks the configured Resolver for their values.
 // Returns an empty map when the job has no secrets. Fails when a job
 // references secrets but no Resolver is configured, or when a declared name
 // isn't present in the backend — both are user-visible pipeline mistakes.
-func (s *Scheduler) resolveJobSecrets(ctx context.Context, run store.RunForDispatch, jobName string) (map[string]string, error) {
-	names, err := JobSecretsFromDefinition(run.Definition, jobName)
-	if err != nil {
-		return nil, err
-	}
+func (s *Scheduler) resolveJobSecrets(ctx context.Context, run store.RunForDispatch, jobDef domain.Job) (map[string]string, error) {
+	names := jobDef.Secrets
 	if len(names) == 0 {
 		return map[string]string{}, nil
 	}
@@ -153,11 +153,8 @@ func (s *Scheduler) resolveJobSecrets(ctx context.Context, run store.RunForDispa
 // is configured but the job declares deps, an upstream job produced
 // zero ready artefacts (matching the optional paths filter), or
 // signing errors. Empty return for a job with no deps.
-func (s *Scheduler) resolveArtifactDeps(ctx context.Context, run store.RunForDispatch, jobName string) ([]*gocdnextv1.ArtifactDownload, error) {
-	deps, err := JobArtifactDepsFromDefinition(run.Definition, jobName)
-	if err != nil {
-		return nil, err
-	}
+func (s *Scheduler) resolveArtifactDeps(ctx context.Context, run store.RunForDispatch, jobDef domain.Job) ([]*gocdnextv1.ArtifactDownload, error) {
+	deps := jobDef.ArtifactDeps
 	if len(deps) == 0 {
 		return nil, nil
 	}

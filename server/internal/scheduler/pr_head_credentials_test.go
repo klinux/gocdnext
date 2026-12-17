@@ -164,8 +164,8 @@ func TestDispatchRun_PRHeadNativeDeploy(t *testing.T) {
 				t.Fatalf("insert cluster: %v", err)
 			}
 			if tt.declared {
-				// Both the snapshot and the live definition, so the test does not
-				// depend on which one dispatch reads.
+				// The job comes from the snapshot and the current target from the
+				// pipeline, so a declaration in force is in both.
 				for _, q := range []string{
 					`UPDATE runs SET definition = jsonb_set(definition, '{Jobs,0,Deploy,Target}', $2::jsonb) WHERE id=$1 AND definition IS NOT NULL`,
 					`UPDATE pipelines SET definition = jsonb_set(definition, '{Jobs,0,Deploy,Target}', $2::jsonb) WHERE id=(SELECT pipeline_id FROM runs WHERE id=$1)`,
