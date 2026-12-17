@@ -60,7 +60,15 @@ func MintIDTokensForTest(s *Scheduler, ctx context.Context, run store.RunForDisp
 // black-box test can lock the pull_request event-scoping gate (a PR-caused run
 // must withhold secrets that aren't exposed to PRs).
 func ResolveJobSecretsForTest(s *Scheduler, ctx context.Context, run store.RunForDispatch, jobName string) (map[string]string, error) {
-	return s.resolveJobSecrets(ctx, run, jobName)
+	def, err := decodeRunDefinition(run)
+	if err != nil {
+		return nil, err
+	}
+	jobDef, err := jobDefinition(def, run.ProjectNotifications, jobName)
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveJobSecrets(ctx, run, jobDef)
 }
 
 // ResolveClusterKubeconfigForTest exposes the dispatch-path `cluster:`

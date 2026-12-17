@@ -253,9 +253,12 @@ RETURNING id, run_id, stage_run_id, name;
 -- the synthetic _notifications). The cascade uses this to decide the
 -- final run.status when finalizing — notification success/failure
 -- must not flip a user run from success to failed or vice versa.
+-- seconds_since_finished uses the database clock on both sides; 0 when no job
+-- has finished.
 SELECT
   COUNT(CASE WHEN j.status = 'failed'   THEN 1 END)::bigint AS failed,
-  COUNT(CASE WHEN j.status = 'canceled' THEN 1 END)::bigint AS canceled
+  COUNT(CASE WHEN j.status = 'canceled' THEN 1 END)::bigint AS canceled,
+  COALESCE(EXTRACT(EPOCH FROM NOW() - MAX(j.finished_at)), 0)::bigint AS seconds_since_finished
 FROM job_runs j
 JOIN stage_runs s ON s.id = j.stage_run_id
 WHERE j.run_id = $1 AND s.name != '_notifications';

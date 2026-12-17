@@ -91,6 +91,15 @@ func (s *Scheduler) tryNativeDeploy(ctx context.Context, run store.RunForDispatc
 		s.failJobWithError(ctx, job, errPRHeadNativeDeploy.Error())
 		return true
 	}
+	nativeOnly := declared != nil
+	if nativeOnly {
+		var err error
+		if declared, err = s.currentDeclaredTarget(ctx, run, job.Name, env); err != nil {
+			s.log.Warn("scheduler: current deploy target declaration",
+				"run_id", run.ID, "job_id", job.ID, "environment", env, "err", err)
+			return true // fail closed: nothing dispatched, the next tick retries
+		}
+	}
 
 	guard, outcome := s.beginDeployGuard(ctx, run, job, env, hold)
 	if outcome != guardProceed {
@@ -132,6 +141,11 @@ func (s *Scheduler) tryNativeDeploy(ctx context.Context, run store.RunForDispatc
 		}
 		if !isNative {
 			release()
+			if nativeOnly {
+				s.failJobWithError(ctx, job, "deploy.target: the pipeline no longer declares a target for environment "+
+					env+" and none is registered — start a new run")
+				return true
+			}
 			return false // tracking layer — plugin/agent path, any version string is valid
 		}
 		if run.IsPRHead() {
@@ -211,17 +225,35 @@ func (s *Scheduler) tryNativeDeploy(ctx context.Context, run store.RunForDispatc
 				"remove `deploy.target` from the pipeline (the registered target governs), or ask an admin to ungate it")
 		return true
 	default: // DecisionFallback — no registered target
-		if declared != nil {
-			// We JUST reconciled a declared target, so "no target" here means it was
-			// deleted in the window between the reconcile and the takeover. Falling
+		if nativeOnly {
+			// The target existed a moment ago (just reconciled, or just looked up), so
+			// "no target" here means it was deleted before the takeover. Falling
 			// through would run the plugin path — deploying by a mechanism the file
-			// does not describe. Retry instead; the next tick re-creates it.
+			// does not describe. Retry instead; the next tick re-creates it, or fails
+			// the job if nothing declares it any more.
 			s.log.Info("scheduler: declared deploy target vanished before takeover — retrying",
 				"run_id", run.ID, "job_id", job.ID, "environment", env)
 			return true
 		}
 		return false
 	}
+}
+
+// currentDeclaredTarget returns the `deploy.target` the pipeline declares NOW for
+// this job and environment, or nil when it declares none. The rest of the job runs
+// from the run's snapshot; the target does not, because reconciling an old run's
+// declaration would overwrite the registered target with one the pipeline has
+// since left.
+func (s *Scheduler) currentDeclaredTarget(ctx context.Context, run store.RunForDispatch, jobName, env string) (*domain.DeployTargetSpec, error) {
+	p, err := s.store.GetPipelineByID(ctx, run.PipelineID)
+	if err != nil {
+		return nil, err
+	}
+	job, ok := findJob(p.Jobs, jobName)
+	if !ok || job.Deploy == nil || job.Deploy.Environment != env {
+		return nil, nil
+	}
+	return job.Deploy.Target, nil
 }
 
 // resolveNativeDeployMarker resolves the display version AND the git correlation

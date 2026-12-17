@@ -128,19 +128,25 @@ Make sure no cloud policy matches it with a wildcard such as
 `project:{slug}:*`.
 
 :::caution[Literal secrets in runner profiles]
-The gate protects **named** secrets. A **literal** value stored in a runner
-profile's own `secrets:` section is **not** gated — a PR that selects that
-profile would receive it. Before enabling PR config, replace any such
-literal with a named secret, either way:
+A value typed straight into a runner profile's own `secrets:` section has no
+"Expose to pull requests" switch, and the PR's author chooses both the profile and
+the script that reads it. A run that uses the PR's own config therefore **fails**
+any job whose profile holds one, including the `default` profile that applies to
+jobs naming none. The error lists the keys, never the values. Text around a
+reference counts as literal: `user:{{secret:PW}}` is refused too.
 
-- move it to a **global** secret, leave "Expose to pull requests" **off**,
-  and reference it from the profile with `{{secret:NAME}}` — profile
-  templates resolve **global** secrets only, so a project secret here won't
-  resolve; or
+Before enabling PR config, replace those values with a named secret, either way:
+
+- move it to a **global** secret and reference it from the profile with
+  `{{secret:NAME}}`, as the whole value. PR runs can use the profile only if that
+  secret has "Expose to pull requests" **on**. Profile templates resolve
+  **global** secrets only, so a project secret here won't resolve; or
 - remove it from the profile and declare a project or global secret
   directly in the job's `secrets:` list.
 
-Either route puts the value behind `expose_on_pr`, so PR runs can't read it.
+PR runs on the **base branch's** config still receive literal profile secrets. The
+base branch wrote their jobs, but those jobs usually build and test the PR's code,
+which can read its own environment.
 :::
 
 ## Storage backends

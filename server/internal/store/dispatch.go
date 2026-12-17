@@ -71,12 +71,13 @@ type RunForDispatch struct {
 	// `services:` pod's name + label by the k8s engine so a revived run (RerunJob
 	// bumps it) builds a fresh pod set immune to a stale supersede/terminal cleanup.
 	ServiceGeneration int64
-	Definition        json.RawMessage
-	ConfigPath        string
-	// ProjectNotifications is the owning project's notifications
-	// JSONB, pulled in the same round-trip as Definition so the
-	// synth-notification dispatch path can fall back to it when
-	// the pipeline didn't declare its own block.
+	// Definition is what the run executes: its own snapshot, taken at creation.
+	// The pipeline's current definition stands in only for runs older than the
+	// snapshot column.
+	Definition json.RawMessage
+	ConfigPath string
+	// ProjectNotifications is the project's CURRENT list. It is a fallback for
+	// runs created before inherited notifications were captured in Definition.
 	ProjectNotifications json.RawMessage
 	// Cause is the trigger that created the run — webhook,
 	// pull_request, manual, upstream, schedule, poll. Materialised
@@ -416,7 +417,7 @@ func (s *Store) ListJobOutputsForRun(ctx context.Context, runID uuid.UUID, names
 	return out, nil
 }
 
-// GetRunForDispatch loads the run + pipeline definition snapshot.
+// GetRunForDispatch loads the run and the definition it executes (its snapshot).
 func (s *Store) GetRunForDispatch(ctx context.Context, runID uuid.UUID) (RunForDispatch, error) {
 	row, err := s.q.GetRunForDispatch(ctx, pgUUID(runID))
 	if err != nil {
