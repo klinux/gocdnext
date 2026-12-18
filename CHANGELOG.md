@@ -18,6 +18,9 @@ convention that minor bumps may carry breaking changes until 1.0).
   received the request created the check run. Check runs created before v0.98.0
   don't record their App, so the button no longer re-runs them: use *Rerun* in
   gocdnext.
+- **Pipeline list: a stage with many jobs stays in its column.** The job circles of
+  a wide stage, such as an image matrix, ran over the Lead/Proc/C/A metrics and the
+  *Run latest* button. They now wrap onto more lines.
 
 ## v0.134.0 — 2026-12-17
 

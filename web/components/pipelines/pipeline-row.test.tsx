@@ -222,3 +222,36 @@ describe("PipelineRow — stage p95", () => {
     );
   });
 });
+
+describe("PipelineRow wide stages", () => {
+  // A stage with dozens of jobs (an image matrix) was one unbreakable row of
+  // circles: it ran past the stage column, over Lead/Proc/C/A and Run latest.
+  it("wraps a stage's jobs inside the stage column", () => {
+    const jobs = Array.from({ length: 32 }, (_, i) => ({
+      name: `image-${i}`,
+      stage: "build",
+    }));
+    const view = renderPipeline({
+      id: "p1",
+      name: "distroless",
+      definition_version: 1,
+      updated_at: "2026-08-05T00:00:00Z",
+      definition_stages: ["build"],
+      definition_jobs: jobs,
+    } as PipelineSummary);
+
+    const label = view.getByText("build");
+    const jobRow = label.previousElementSibling as HTMLElement;
+    expect(jobRow.childElementCount).toBe(32);
+    expect(jobRow.className).toContain("flex-wrap");
+
+    // Every flex/grid ancestor up to the stage cell must be allowed to shrink
+    // below its content width, or the wrap never kicks in.
+    const stage = jobRow.parentElement?.parentElement as HTMLElement;
+    const track = stage.parentElement as HTMLElement;
+    const cell = track.parentElement as HTMLElement;
+    expect(stage.className).toContain("min-w-0");
+    expect(track.className).toContain("min-w-0");
+    expect(cell.className).toContain("min-w-0");
+  });
+});
