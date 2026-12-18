@@ -190,8 +190,9 @@ func seedRerunnableRun(t *testing.T, pool *pgxpool.Pool, s *store.Store, termina
 		t.Fatalf("create run: %v", err)
 	}
 	checkID := testCheckID
+	linkAppID := int64(testAppID)
 	if err := s.UpsertGithubCheckRun(ctx, store.UpsertGithubCheckRunInput{
-		RunID: res.RunID, InstallationID: testInstID, CheckRunID: &checkID,
+		RunID: res.RunID, AppID: &linkAppID, InstallationID: testInstID, CheckRunID: &checkID,
 		Owner: testOwner, Repo: testRepo, HeadSHA: rev,
 		StatusContext: "ci/gocdnext/app-rerun/ci", ReportingMode: store.CheckReportingBoth,
 	}); err != nil {
@@ -418,17 +419,163 @@ func TestGitHubApp_CheckSuiteMultiAppAuthenticates(t *testing.T) {
 	}
 }
 
-func TestGitHubApp_EventWithUnknownAppIDDoesNotTryOtherSecrets(t *testing.T) {
+// GitHub delivers check_run and check_suite events for every App's checks on the
+// repo, GitHub Actions' included, signed with OUR webhook secret. The app id in
+// the payload is the check's creator, not the receiver. Those deliveries must be
+// verified and ignored, not 401ed: a 401 fills the log and GitHub's delivery list.
+func TestGitHubApp_OtherAppsCheckEventsAreIgnored(t *testing.T) {
+	const actionsAppID = 15368
+	tests := []struct {
+		name  string
+		event string
+		body  []byte
+	}{
+		{"check_run completed", "check_run",
+			checkRunBody("completed", "", 777, actionsAppID, testInstID)},
+		{"check_run created", "check_run",
+			checkRunBody("created", "", 778, actionsAppID, testInstID)},
+		{"check_suite completed", "check_suite",
+			checkSuiteBody("completed", actionsAppID, testInstID)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.SetupPool(t)
+			srv := newAppServer(t, store.New(pool))
+			resp := postApp(t, srv, tt.event, "foreign-"+tt.event, tt.body, signBody(tt.body))
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
+			}
+		})
+	}
+}
+
+// A check run of another App never re-runs anything, even if it names one of our
+// runs: only the App that created a check run is asked to re-run it.
+func TestGitHubApp_OtherAppsRerequestDoesNotRerun(t *testing.T) {
 	pool := dbtest.SetupPool(t)
 	s := store.New(pool)
 	srv := newAppServer(t, s)
+	runID := seedRerunnableRun(t, pool, s, true)
 
-	body := checkSuiteBody("rerequested", testAppID+999, testInstID)
-	resp := postApp(t, srv, "check_suite", "cs-unknown", body, signBody(body))
+	body := checkRunBody("rerequested", runID.String(), testCheckID, testAppID+999, testInstID)
+	resp := postApp(t, srv, "check_run", "foreign-rerun", body, signBody(body))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
+	}
+	if n := runCount(t, pool, "app-rerun"); n != 1 {
+		t.Errorf("run count = %d, want 1 (another App's check run must not re-run)", n)
+	}
+}
+
+func TestGitHubApp_OtherAppsCheckEventWithBadSignatureRejected(t *testing.T) {
+	pool := dbtest.SetupPool(t)
+	srv := newAppServer(t, store.New(pool))
+
+	body := checkSuiteBody("completed", testAppID+999, testInstID)
+	resp := postApp(t, srv, "check_suite", "foreign-bad", body, signBodyWith(body, "not-our-secret"))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401 for unknown app_id even with another valid configured secret; body=%s",
-			resp.StatusCode, readBody(t, resp))
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+const otherAppSecret = "other-secret"
+
+// seedOtherApp configures a second enabled App (testAppID+1, otherAppSecret).
+func seedOtherApp(t *testing.T, s *store.Store) int64 {
+	t.Helper()
+	otherID := int64(testAppID + 1)
+	if _, err := s.UpsertVCSIntegration(context.Background(), store.UpsertVCSIntegrationInput{
+		Name: "other-app", Kind: "github_app", AppID: &otherID,
+		WebhookSecret: otherAppSecret, Enabled: true,
+	}); err != nil {
+		t.Fatalf("seed second app: %v", err)
+	}
+	return otherID
+}
+
+// Two of our Apps on one repo: App B receives the events of App A's checks,
+// signed with B's secret. That is a verified delivery to B about a check B
+// doesn't own: ignored, not refused.
+func TestGitHubApp_ConfiguredAppsSeeEachOthersChecks(t *testing.T) {
+	pool := dbtest.SetupPool(t)
+	s := store.New(pool)
+	srv := newAppServer(t, s)
+	seedOtherApp(t, s)
+
+	for _, ev := range []struct {
+		event string
+		body  []byte
+	}{
+		{"check_suite", checkSuiteBody("completed", testAppID, testInstID)},
+		{"check_run", checkRunBody("completed", "", 991, testAppID, testInstID)},
+	} {
+		resp := postApp(t, srv, ev.event, "overlap-"+ev.event, ev.body, signBodyWith(ev.body, otherAppSecret))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Errorf("%s status = %d, want 204", ev.event, resp.StatusCode)
+		}
+	}
+}
+
+// ping names the App the hook belongs to: only that App's secret is tried.
+func TestGitHubApp_PingWithOurAppIDDoesNotTryOtherSecrets(t *testing.T) {
+	pool := dbtest.SetupPool(t)
+	s := store.New(pool)
+	srv := newAppServer(t, s)
+	seedOtherApp(t, s)
+
+	body := []byte(fmt.Sprintf(`{"zen":"hi","hook":{"app_id":%d}}`, testAppID))
+	resp := postApp(t, srv, "ping", "ping-cross", body, signBodyWith(body, otherAppSecret))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 for our app_id signed with another App's secret", resp.StatusCode)
+	}
+}
+
+// A re-run needs the payload's App, the App whose secret signed the delivery and
+// the App that created the persisted check to be the same one.
+func TestGitHubApp_RerunRequiresOneApp(t *testing.T) {
+	tests := []struct {
+		name       string
+		payloadApp func(other int64) int64
+		secret     string
+		nullLink   bool
+		wantRuns   int
+	}{
+		{"same app everywhere", func(int64) int64 { return testAppID }, testSecret, false, 2},
+		{"payload names creator, other app signed",
+			func(int64) int64 { return testAppID }, otherAppSecret, false, 1},
+		{"other app claims creator's check",
+			func(o int64) int64 { return o }, otherAppSecret, false, 1},
+		{"link without app id", func(int64) int64 { return testAppID }, testSecret, true, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := dbtest.SetupPool(t)
+			s := store.New(pool)
+			srv := newAppServer(t, s)
+			other := seedOtherApp(t, s)
+			runID := seedRerunnableRun(t, pool, s, true)
+			if tt.nullLink {
+				if _, err := pool.Exec(context.Background(),
+					`UPDATE github_check_runs SET app_id = NULL WHERE run_id = $1`, runID); err != nil {
+					t.Fatalf("null link app id: %v", err)
+				}
+			}
+
+			body := checkRunBody("rerequested", runID.String(), testCheckID, tt.payloadApp(other), testInstID)
+			resp := postApp(t, srv, "check_run", "rr-"+tt.name, body, signBodyWith(body, tt.secret))
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
+			}
+			if n := runCount(t, pool, "app-rerun"); n != tt.wantRuns {
+				t.Errorf("run count = %d, want %d", n, tt.wantRuns)
+			}
+		})
 	}
 }
 

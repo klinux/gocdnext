@@ -8,6 +8,17 @@ convention that minor bumps may carry breaking changes until 1.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The GitHub App webhook no longer refuses other Apps' check events.** GitHub
+  sends the App every `check_run` and `check_suite` event of the repository, GitHub
+  Actions' and those of your other configured Apps, and they were answered with 401:
+  the server log and the App's delivery list filled with failures. They are now
+  verified and ignored. The GitHub "Re-run" button now acts only when the App that
+  received the request created the check run. Check runs created before v0.98.0
+  don't record their App, so the button no longer re-runs them: use *Rerun* in
+  gocdnext.
+
 ## v0.134.0 — 2026-12-17
 
 ### Before you upgrade
