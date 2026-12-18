@@ -284,7 +284,9 @@ export function PipelineRow({
             boot before the jobs, so the violet cluster + connector sit before
             the first circle. Rows without services start at the track's left
             edge (no empty gap). */}
-        <div className="flex items-start py-3 pr-3">
+        {/* min-w-0: a grid item's minimum is its content width by default, so a
+            wide stage pushed this cell over the metrics and action columns. */}
+        <div className="flex min-w-0 items-start py-3 pr-3">
           {run?.has_services ? (
             <ServicesCluster names={run.service_names ?? []} tone={tone} />
           ) : null}
@@ -376,9 +378,11 @@ function RowStages({
           slowestP95 != null &&
           col.stat?.duration_p95_seconds === slowestP95;
         return (
-          <div key={col.name} className="flex items-start">
-            <div className="flex flex-col items-center gap-1.5">
-              <div className="relative flex items-center gap-1">
+          <div key={col.name} className="flex min-w-0 items-start">
+            <div className="flex min-w-0 flex-col items-center gap-1.5">
+              {/* A stage with many jobs (an image matrix) wraps its circles
+                  instead of running past the column. */}
+              <div className="relative flex flex-wrap items-center gap-1">
                 {col.jobs.length > 0 ? (
                   col.jobs.map((job) => (
                     <StageBox
