@@ -247,9 +247,11 @@ describe("PipelineRow wide stages", () => {
 
     // Every flex/grid ancestor up to the stage cell must be allowed to shrink
     // below its content width, or the wrap never kicks in.
-    const stage = jobRow.parentElement?.parentElement as HTMLElement;
+    const stageColumn = jobRow.parentElement as HTMLElement;
+    const stage = stageColumn.parentElement as HTMLElement;
     const track = stage.parentElement as HTMLElement;
     const cell = track.parentElement as HTMLElement;
+    expect(stageColumn.className).toContain("min-w-0");
     expect(stage.className).toContain("min-w-0");
     expect(track.className).toContain("min-w-0");
     expect(cell.className).toContain("min-w-0");
